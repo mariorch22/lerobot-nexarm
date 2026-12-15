@@ -15,6 +15,7 @@ class NexArmFollowerConfig(RobotConfig):
     use_degrees: bool = True
     disable_torque_on_disconnect: bool = False
     readback_after_write: bool = True
+    so101_mapping_path: Path | None = None
 
 
 @TeleoperatorConfig.register_subclass("nexarm_leader")

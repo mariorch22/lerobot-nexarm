@@ -1,0 +1,305 @@
+{
+  "schema_version": 1,
+  "method": "offline_kinematics_and_video_recordings",
+  "target_checkpoint": {
+    "repo_id": "black-forest-labs/flux-3-action-so101",
+    "revision": "e2584b2698e3b88368854976e354af87ec9893c6",
+    "state_q01": [-37.97, -99.32, -45.78, 22.99, -68.71, 0.45],
+    "state_q99": [35.29, 43.08, 90.31, 95.70, 17.75, 40.32],
+    "action_q01": [-1.65, -3.23, -3.15, -2.20, -1.71, 0.00],
+    "action_q99": [1.70, 3.49, 3.31, 2.07, 1.70, 40.73]
+  },
+  "kinematic_models": {
+    "nexarm": {
+      "mjcf": "lerobot-nexarm/third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/nexarm.xml",
+      "sim_verification": "BlackForestLabFluxAction3/nexarm-f3a/cloud/sim.py (lines 57-59, verified on V1SchachBauer_clean Ep 0-5)",
+      "sim_sign": [1, 1, -1, 1, -1],
+      "sim_offset_deg": [-1.1, 0.0, 0.0, 0.0, 3.0],
+      "jaw_open_total_mm": 51.0,
+      "jaw_note": "2 * 25.5 mm slide; 0% = 51.0 mm open, 100% = 0.0 mm closed",
+      "canonical_frame": "Forward = -Y, Left = +X, Up = +Z",
+      "cad_zero_link_angles_from_up_deg": {
+        "upper_arm": 9.29,
+        "forearm": 90.07,
+        "wrist": 89.95,
+        "elbow_relative_bend": 80.78
+      },
+      "link_lengths_mm": {
+        "upper_arm": 228.0,
+        "forearm": 145.0,
+        "wrist": 47.2
+      },
+      "effective_plus_dq_axis_FLU": {
+        "shoulder_pan": "-Up (CW from above, right)",
+        "shoulder_lift": "-Left (pitch backward)",
+        "elbow_flex": "-Left (pitch up / extend)",
+        "wrist_flex": "+Left (pitch down)",
+        "wrist_roll": "-Forward (CCW looking wrist->tip)",
+        "gripper": "closing (0%=open -> 100%=closed)"
+      }
+    },
+    "so101": {
+      "urdf": "TheRobotStudio/SO-ARM100/Simulation/SO101/so101_new_calib.urdf",
+      "canonical_frame": "Forward = +X, Left = +Y, Up = +Z",
+      "cad_zero_link_angles_from_up_deg": {
+        "upper_arm": 13.96,
+        "forearm": 87.79,
+        "wrist": 90.00,
+        "gripper_tip": 94.60,
+        "elbow_relative_bend": 73.83
+      },
+      "link_lengths_mm": {
+        "upper_arm": 116.0,
+        "forearm": 135.0,
+        "wrist": 61.1,
+        "gripper": 98.5
+      },
+      "urdf_limits_deg": {
+        "shoulder_pan": [-110.0, 110.0],
+        "shoulder_lift": [-100.0, 100.0],
+        "elbow_flex": [-96.8, 96.8],
+        "wrist_flex": [-95.0, 95.0],
+        "wrist_roll": [-157.2, 162.8],
+        "gripper_revolute_jaw": [-10.0, 100.0]
+      },
+      "effective_plus_dq_axis_FLU": {
+        "shoulder_pan": "-Up (CW from above, right)",
+        "shoulder_lift": "+Left (pitch forward/down)",
+        "elbow_flex": "+Left (pitch down / bend)",
+        "wrist_flex": "+Left (pitch down)",
+        "wrist_roll": "-Forward (CCW looking wrist->tip)",
+        "gripper": "opening (0%=closed -> 100%=open, rotary scissor jaw ~84mm max tip arc, no official linear spec)"
+      }
+    }
+  },
+  "video_direction_tests": {
+    "shoulder_pan": {
+      "nexarm": {
+        "dataset": "nexarm_chess_d2d4_20261210_171638",
+        "episode": 0,
+        "frames": [270, 170],
+        "q_start": -19.25,
+        "q_end": 9.41,
+        "dq": 28.66,
+        "other_max_delta": 10.4,
+        "observed_motion": "Arm sweeps from left side (a/b/c/d) to right side (f/g/h) = CW from above"
+      },
+      "so101": {
+        "dataset": "Anybalsmith/pickplacelegocube3",
+        "ref_images": [
+          "calib/so101_ref/04_pan_negative.png",
+          "calib/so101_ref/05_pan_positive.png"
+        ],
+        "q_start": -80.33,
+        "q_end": 24.72,
+        "dq": 105.05,
+        "observed_motion": "Camera faces front of robot; arm sweeps from image-right (robot left, over green cup) to image-left (robot right, over yellow block) = CW from above"
+      }
+    },
+    "shoulder_lift": {
+      "nexarm": {
+        "datasets": [
+          "nexarm_chess_e2e4_20261210_165906 ep=8 fi=290",
+          "nexarm_chess_d2d4_20261210_171638 ep=8 fi=0"
+        ],
+        "q_board_grasp": -34.46,
+        "q_rest": 106.55,
+        "dq": 141.01,
+        "observed_motion": "Increasing q tilts upper arm backward from forward board grasp (-34.5) to parked rest (+106.6)"
+      },
+      "so101": {
+        "dataset": "Anybalsmith/pickplacelegocube3",
+        "ref_images": [
+          "calib/so101_ref/01_rest_start.png",
+          "calib/so101_ref/03_reaching_forward.png"
+        ],
+        "q_rest": -98.81,
+        "q_forward": 10.50,
+        "dq": 109.31,
+        "observed_motion": "Increasing q pitches upper arm forward/down from rest (-98.8) toward workspace (+10.5..+15.0)"
+      }
+    },
+    "elbow_flex": {
+      "nexarm": {
+        "datasets": [
+          "nexarm_chess_d2d4_20261210_171638 ep=8 fi=0",
+          "nexarm_chess_e2e4_20261210_165906 ep=8 fi=290"
+        ],
+        "q_folded_rest": -86.15,
+        "q_open_grasp": -13.36,
+        "q_max_extended": 23.74,
+        "observed_motion": "Increasing q unfolds/extends forearm upward away from upper arm"
+      },
+      "so101": {
+        "dataset": "Anybalsmith/pickplacelegocube3",
+        "ref_images": [
+          "calib/so101_ref/03_reaching_forward.png",
+          "calib/so101_ref/01_rest_start.png"
+        ],
+        "q_extended": -18.62,
+        "q_folded_rest": 99.46,
+        "observed_motion": "Increasing q bends/folds forearm downward toward base"
+      }
+    },
+    "wrist_flex": {
+      "nexarm": {
+        "datasets": [
+          "nexarm_chess_d2d4_20261210_171638 ep=8 fi=0",
+          "nexarm_chess_e2e4_20261210_165906 ep=8 fi=290"
+        ],
+        "q_straight": -9.76,
+        "q_pitched_down": 59.16,
+        "observed_motion": "Increasing q pitches gripper downward toward the chessboard"
+      },
+      "so101": {
+        "dataset": "Anybalsmith/pickplacelegocube3",
+        "ref_images": [
+          "calib/so101_ref/06_wrist_flex_low.png",
+          "calib/so101_ref/03_reaching_forward.png"
+        ],
+        "q_straight": 2.24,
+        "q_pitched_down": 98.06,
+        "observed_motion": "Increasing q pitches gripper downward toward the table"
+      }
+    },
+    "wrist_roll": {
+      "nexarm": {
+        "dataset": "nexarm_chess_e2e4_20261210_164223",
+        "episode": 0,
+        "frames": [250, 700],
+        "q_start": -21.10,
+        "q_end": -2.11,
+        "dq": 18.99,
+        "d_pan": 1.32,
+        "d_wflex": -0.09,
+        "observed_motion": "In wrist camera, chessboard/horizon rotates CW by ~19 deg -> camera+gripper rolled CCW looking from wrist toward gripper tip"
+      },
+      "so101": {
+        "dataset": "Anybalsmith/pickplacelegocube3",
+        "episode": 33,
+        "frames": [80, 95, 110, 125, 140],
+        "q_sequence": [-0.26, 14.0, 42.7, 52.8, 54.05],
+        "d_pan": 5.34,
+        "observed_motion": "With gripper pointing down toward table, moving jaw sweeps from 6 o'clock (front/camera) -> 5 -> 4 -> 3:30 (image right) = CCW looking down from wrist toward gripper tip"
+      }
+    },
+    "gripper": {
+      "nexarm": {
+        "dataset": "nexarm_chess_e2e4_20261210_165906",
+        "episode": 8,
+        "frame_holding_pawn": 290,
+        "q_holding_pawn": 78.27,
+        "frame_open_above_pawn": 307,
+        "q_open": 29.55,
+        "board_grasp_median": 86.81,
+        "observed_motion": "Higher % = jaws closed around pawn; lower % = jaws open"
+      },
+      "so101": {
+        "dataset": "Anybalsmith/pickplacelegocube3",
+        "ref_images": [
+          "calib/so101_ref/07_gripper_closed.png",
+          "calib/so101_ref/08_gripper_open.png"
+        ],
+        "q_closed": 0.00,
+        "q_open": 38.65,
+        "observed_motion": "0% = closed, higher % = jaws open"
+      }
+    }
+  },
+  "nexarm_pose_summaries": {
+    "pooled_v2_clean_episodes": 103,
+    "pooled_v2_clean_frames": 36528,
+    "sources": "31 eps from Mario12355/nexarm_chess_v1 + 72 clean eps from 2026-12-10 runs (excluding 164223 eps [0, 2, 11])",
+    "board_grasp_frames_today": {
+      "count": 5527,
+      "filter": "shoulder_lift < -15 and wrist_flex > 35",
+      "mean": [-6.46, -26.74, -20.43, 47.89, -5.18, 80.46],
+      "p50": [-5.45, -28.22, -20.31, 47.12, -2.90, 86.81]
+    },
+    "rest_park_frames_today": {
+      "count": 2597,
+      "filter": "shoulder_lift > 60",
+      "mean": [-1.87, 72.43, -48.89, 21.44, -1.22, 45.24]
+    },
+    "exemplar_grasp_e4": {
+      "source": "nexarm_chess_e2e4_20261210_165906 ep=8 fi=290",
+      "state": [-4.57, -34.46, -13.36, 59.16, 8.97, 78.27]
+    },
+    "exemplar_rest": {
+      "source": "nexarm_chess_d2d4_20261210_171638 ep=8 fi=0",
+      "state": [-3.25, 106.55, -86.15, -9.76, -2.11, 48.96]
+    }
+  },
+  "so101_community_spread": {
+    "source_collection": "lerobot/community_dataset_v3",
+    "robot_type": "so101_follower",
+    "sample_size": 8,
+    "datasets": [
+      {
+        "repo_id": "AnttAI/record-test3",
+        "episodes": 42,
+        "min": [-43.12, -98.64, -47.74, -17.86, -19.93, 1.22],
+        "max": [45.63, 47.43, 99.21, 97.45, 86.18, 55.56],
+        "mean": [4.05, -40.94, 52.64, 58.59, 42.87, 7.87]
+      },
+      {
+        "repo_id": "Anybalsmith/pickplacelegocube3",
+        "episodes": 51,
+        "min": [-80.33, -98.98, -26.14, 2.24, -27.13, 0.00],
+        "max": [24.72, 18.06, 99.55, 98.42, 71.13, 38.65],
+        "mean": [-22.13, -51.80, 57.99, 65.68, 17.98, 5.28]
+      },
+      {
+        "repo_id": "Aven9208/train-test",
+        "episodes": 10,
+        "min": [-9.03, -99.06, -81.26, 11.09, -66.71, 1.44],
+        "max": [30.14, 60.12, 99.73, 98.89, -32.16, 29.12],
+        "mean": [5.17, -21.67, 23.00, 72.86, -52.39, 12.10]
+      },
+      {
+        "repo_id": "CalvinChiff/record-flower",
+        "episodes": 11,
+        "min": [-49.57, -98.48, -76.12, 13.71, -92.04, 0.34],
+        "max": [21.79, 54.88, 99.64, 99.48, 48.88, 28.43],
+        "mean": [-7.21, -31.76, 18.49, 84.85, -47.69, 5.35]
+      },
+      {
+        "repo_id": "EverNorif/so101-pick-pen",
+        "episodes": 61,
+        "min": [-66.31, -99.49, -95.66, -60.72, -90.30, 1.63],
+        "max": [34.23, 70.97, 99.03, 98.36, 41.47, 52.42],
+        "mean": [-15.25, -7.06, 13.09, 49.32, -37.32, 11.87]
+      },
+      {
+        "repo_id": "EverNorif/so101-place-orange",
+        "episodes": 61,
+        "min": [-64.46, -99.66, -82.65, -29.29, -89.10, 1.63],
+        "max": [52.81, 70.88, 99.03, 98.28, 3.29, 88.45],
+        "mean": [-14.16, -17.89, 23.91, 52.17, -36.16, 27.18]
+      },
+      {
+        "repo_id": "EverNorif/so101-table-cleanup",
+        "episodes": 82,
+        "min": [-66.27, -99.49, -79.94, -59.60, -98.80, 1.57],
+        "max": [35.30, 63.13, 99.29, 98.88, 17.04, 53.91],
+        "mean": [-15.14, -8.53, 16.21, 43.94, -44.87, 7.41]
+      },
+      {
+        "repo_id": "un1c0rnio/so101_sock_stowing_3pair2",
+        "episodes": 36,
+        "min": [-37.14, -99.33, -98.20, 3.87, -5.44, 1.98],
+        "max": [69.63, 79.99, 99.37, 98.15, 34.03, 76.42],
+        "mean": [12.01, -30.92, 25.51, 61.64, 8.29, 8.66]
+      }
+    ],
+    "per_joint_spread": {
+      "shoulder_pan": {"min_range": [-80.3, -9.0], "max_range": [21.8, 69.6], "mean_range": [-22.1, 12.0]},
+      "shoulder_lift": {"min_range": [-99.7, -98.5], "max_range": [18.1, 80.0], "mean_range": [-51.8, -7.1]},
+      "elbow_flex": {"min_range": [-98.2, -26.1], "max_range": [99.0, 99.7], "mean_range": [13.1, 58.0]},
+      "wrist_flex": {"min_range": [-60.7, 13.7], "max_range": [97.4, 99.5], "mean_range": [43.9, 84.9]},
+      "wrist_roll": {"min_range": [-98.8, -5.4], "max_range": [-32.2, 86.2], "mean_range": [-52.4, 42.9]},
+      "gripper": {"min_range": [0.0, 2.0], "max_range": [28.4, 88.4], "mean_range": [5.3, 27.2]}
+    },
+    "zero_point_consistency_note": "Across all 8 so101_follower datasets, lift min clusters at -99.1 +/- 0.6 deg, elbow max at +99.4 +/- 0.3 deg, and wflex max at +98.4 +/- 0.6 deg (consistent physical stops / L-pose midpoint at 0 deg), whereas wrist_roll means span 95.3 deg (-52.4 to +42.9 deg)."
+  }
+}

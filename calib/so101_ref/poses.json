@@ -1,0 +1,187 @@
+{
+  "source_repo": "lerobot/community_dataset_v3",
+  "subset": "Anybalsmith/pickplacelegocube3",
+  "camera_key": "observation.images.front_side",
+  "target_checkpoint": "black-forest-labs/flux-3-action-so101",
+  "target_revision": "e2584b2698e3b88368854976e354af87ec9893c6",
+  "joint_names": [
+    "shoulder_pan.pos",
+    "shoulder_lift.pos",
+    "elbow_flex.pos",
+    "wrist_flex.pos",
+    "wrist_roll.pos",
+    "gripper.pos"
+  ],
+  "subset_stats": {
+    "q01": [
+      -73.0512,
+      -98.81,
+      -7.8387,
+      10.7787,
+      -3.0143,
+      0.0
+    ],
+    "q99": [
+      22.346,
+      12.1122,
+      99.5469,
+      98.2402,
+      68.0592,
+      31.7255
+    ],
+    "min": [
+      -80.32665252685547,
+      -98.98002624511719,
+      -26.144086837768555,
+      2.2437307834625244,
+      -27.128503799438477,
+      0.0
+    ],
+    "max": [
+      24.721603393554688,
+      18.062047958374023,
+      99.5468978881836,
+      98.41619110107422,
+      71.12638854980469,
+      38.65489196777344
+    ],
+    "mean": [
+      -22.13403264262093,
+      -51.798215365638015,
+      57.99367314967526,
+      65.6800595738681,
+      17.984149581934343,
+      5.278676869622684
+    ],
+    "std": [
+      24.90085571239869,
+      40.07270884380265,
+      32.50592839882394,
+      18.245424782593197,
+      18.83323564458575,
+      8.442647857969922
+    ]
+  },
+  "poses": [
+    {
+      "filename": "01_rest_start.png",
+      "label": "Rest pose at episode start (folded back)",
+      "episode_index": 17,
+      "frame_index": 5,
+      "video_timestamp": 222.2,
+      "observation_state": [
+        -8.6117,
+        -98.81,
+        99.4563,
+        53.7176,
+        5.6584,
+        0.0
+      ]
+    },
+    {
+      "filename": "02_arm_raised.png",
+      "label": "Arm raised (mid-air over cup)",
+      "episode_index": 17,
+      "frame_index": 215,
+      "video_timestamp": 229.2,
+      "observation_state": [
+        -48.0327,
+        -35.4866,
+        35.2062,
+        82.2261,
+        26.0709,
+        6.0462
+      ]
+    },
+    {
+      "filename": "03_reaching_forward.png",
+      "label": "Reaching forward / wrist bent down",
+      "episode_index": 26,
+      "frame_index": 204,
+      "video_timestamp": 344.2333,
+      "observation_state": [
+        -50.0371,
+        10.4972,
+        -18.6226,
+        98.0642,
+        21.9989,
+        5.8424
+      ]
+    },
+    {
+      "filename": "04_pan_negative.png",
+      "label": "Shoulder pan extreme negative (arm left)",
+      "episode_index": 0,
+      "frame_index": 372,
+      "video_timestamp": 12.4,
+      "observation_state": [
+        -80.3267,
+        -22.0569,
+        33.4844,
+        81.9622,
+        15.1772,
+        5.8424
+      ]
+    },
+    {
+      "filename": "05_pan_positive.png",
+      "label": "Shoulder pan extreme positive (arm right)",
+      "episode_index": 40,
+      "frame_index": 304,
+      "video_timestamp": 566.1667,
+      "observation_state": [
+        24.7216,
+        1.4875,
+        42.184,
+        40.7831,
+        70.7033,
+        29.4158
+      ]
+    },
+    {
+      "filename": "06_wrist_flex_low.png",
+      "label": "Wrist nearly straight (low wrist_flex)",
+      "episode_index": 34,
+      "frame_index": 353,
+      "video_timestamp": 469.6333,
+      "observation_state": [
+        1.6333,
+        7.0973,
+        52.7866,
+        2.2437,
+        56.8482,
+        10.5978
+      ]
+    },
+    {
+      "filename": "07_gripper_closed.png",
+      "label": "Gripper closed (0.0%)",
+      "episode_index": 24,
+      "frame_index": 99,
+      "video_timestamp": 314.2667,
+      "observation_state": [
+        -41.0542,
+        15.0021,
+        4.1232,
+        67.0919,
+        25.9122,
+        0.0
+      ]
+    },
+    {
+      "filename": "08_gripper_open.png",
+      "label": "Gripper wide open (38.65%)",
+      "episode_index": 25,
+      "frame_index": 168,
+      "video_timestamp": 329.1667,
+      "observation_state": [
+        -28.3593,
+        12.1122,
+        22.5193,
+        56.3572,
+        35.0079,
+        38.6549
+      ]
+    }
+  ]
+}

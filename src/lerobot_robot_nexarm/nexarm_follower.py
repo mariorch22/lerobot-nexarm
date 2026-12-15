@@ -8,6 +8,7 @@ from lerobot.robots import Robot
 from .bus import JOINT_NAMES
 from .calibration import CalibrationError, CalibrationMixin, JointNormalizer
 from .config_nexarm import NexArmFollowerConfig
+from .so101_mapping import SO101Mapping, load_so101_mapping
 from .validated_bus import ValidatedNexArmMotorsBus
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ class NexArmFollower(CalibrationMixin, Robot):
     def __init__(self, config: NexArmFollowerConfig):
         self._action_ready = False
         self._bridge_entered = False
+        self._so101_mapping: SO101Mapping | None = None
         super().__init__(config)
         self.config = config
         self.bus = ValidatedNexArmMotorsBus(port=config.port, baudrate=config.baudrate)
@@ -45,6 +47,7 @@ class NexArmFollower(CalibrationMixin, Robot):
         if self.bus.is_connected:
             return
         self._action_ready = False
+        self._so101_mapping = None
         self.calibration = {}
         if self.calibration_fpath.is_file():
             self._load_calibration()
@@ -73,6 +76,18 @@ class NexArmFollower(CalibrationMixin, Robot):
             raise ConnectionError("NexArm follower is not connected.")
         self.bus.set_torque(self._action_ready and self.is_calibrated)
 
+    def _active_so101_mapping(self) -> SO101Mapping | None:
+        if self.config.so101_mapping_path is None:
+            return None
+        if self._so101_mapping is None:
+            cal_path = self.calibration_fpath if self.calibration_fpath.is_file() else None
+            self._so101_mapping = load_so101_mapping(
+                self.config.so101_mapping_path,
+                calibration_path=cal_path,
+                use_degrees=self.config.use_degrees,
+            )
+        return self._so101_mapping
+
     def get_observation(self) -> RobotObservation:
         if not self.is_connected:
             raise ConnectionError("NexArm follower is not connected.")
@@ -88,6 +103,8 @@ class NexArmFollower(CalibrationMixin, Robot):
             except TimeoutError:
                 logger.warning("%s: stale frame, falling back to async_read", name)
                 observation[name] = camera.async_read(timeout_ms=2000)
+        if (mapping := self._active_so101_mapping()) is not None:
+            return mapping.forward_dict(observation)
         return observation
 
     def send_action(self, action: RobotAction) -> RobotAction:
@@ -99,19 +116,22 @@ class NexArmFollower(CalibrationMixin, Robot):
             )
         if not self.action_features.keys() <= action.keys():
             raise ValueError("A complete six-joint position action is required.")
+        mapping = self._active_so101_mapping()
+        nexarm_action = mapping.inverse_dict(action, clamp=True) if mapping is not None else action
         normalizer = JointNormalizer(self.calibration, use_degrees=self.config.use_degrees)
         # Validate and convert the entire action before writing any bytes.
-        goals = [normalizer.unnormalize(name, float(action[f"{name}.pos"])) for name in JOINT_NAMES]
+        goals = [normalizer.unnormalize(name, float(nexarm_action[f"{name}.pos"])) for name in JOINT_NAMES]
         self.bus.write_positions(goals)
         if self.config.readback_after_write:
             try:
                 self.bus.read_positions()  # Keep manufacturer's I/O timing; never use as dataset action.
             except TimeoutError:
                 logger.debug("Position readback timed out after write", exc_info=True)
-        return {
+        sent = {
             f"{name}.pos": normalizer.normalize(name, raw)
             for name, raw in zip(JOINT_NAMES, goals, strict=True)
         }
+        return mapping.forward_dict(sent) if mapping is not None else sent
 
     def _close(self, *, force_torque_off: bool = False) -> None:
         for camera in self.cameras.values():
