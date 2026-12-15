@@ -13,6 +13,7 @@ reference/flux3-so101/
 reference/vendor-firmware/
 cloud/.env
 cloud/.known_hosts
+cloud/.bad_vast_hosts.json
 cloud/.venv*/
 cloud/outputs/
 cloud/models/

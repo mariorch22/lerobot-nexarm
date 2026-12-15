@@ -1,209 +1,139 @@
-# Cloud-Inferenz: FLUX 3 Action auf einer gemieteten RTX 5090
+# Cloud Training & Inference (`cloud/`)
 
-Ein Befehl mietet die günstigste passende RTX 5090 auf vast.ai, installiert LeRobot mit
-FLUX 3 Action, lädt das SO-101-Modell und stellt eine HTTP-API auf dem Laptop bereit.
+Modular cloud stack for **FLUX 3 Action (F3A)** LoRA fine-tuning and remote inference for the NexArm.
+Both **vast.ai** and **Google Colab** share the same provisioning script (`setup_remote.sh`), LoRA training recipe, Hugging Face dataset downloader, and log parser (`lora_common.py`).
 
-| Datei | Läuft auf | Aufgabe |
+## Architecture
+
+```mermaid
+flowchart LR
+    Core["Shared Core (lora_common + setup_remote)"]
+    Vast["vast.ai (deploy.py)"]
+    Colab["Colab (colab.py)"]
+    Train["LoRA Training"]
+    Server["server.py (:8000)"]
+    Client["client.py / replay_eval.py"]
+
+    Core --> Vast
+    Core --> Colab
+    Vast --> Train
+    Colab --> Train
+    Vast -.->|"SSH tunnel"| Server
+    Train -->|"adapter"| Server
+    Client <-->|"HTTP /predict"| Server
+```
+
+## Components
+
+| File | Runs on | Role |
 | --- | --- | --- |
-| `deploy.py` | Laptop | Instanz mieten, einrichten, Tunnel öffnen, stoppen |
-| `setup_remote.sh` | Instanz | Installation und Modell-Download nach der BFL-Anleitung, Serverstart |
-| `server.py` | Instanz | FastAPI-Server mit `/health` und `/predict` |
+| `lora_common.py` | Laptop / WSL | Shared F3A LoRA recipe (`batch 1` or `2`), HF dataset download + contract check, log curve table, `.env` loader |
+| `setup_remote.sh` | GPU host | Idempotent setup at pinned LeRobot commit (`2f05d8f6...`), Torch 2.11 cu128, NATTEN, ~25 GB F3A weights |
+| `deploy.py` | Windows / Linux | vast.ai orchestrator: rent/reuse RTX 5090, resumable SHA-256 uploads, SSH tunnel, LoRA training, `logs`/`curves`/`fetch`/`down` |
+| `colab.py` | WSL / Linux / macOS | Google Colab CLI orchestrator (`google-colab-cli`): GPU fallback (`A100,G4`), single-exec LoRA training, HF Hub checkpoint/log upload, `curves`/`status`/`stop` |
+| `server.py` | GPU host | Stateless FastAPI `/health` and `/predict` (`127.0.0.1:8000`), optional PEFT LoRA adapter, `--mock` / `--mock-sweep` |
+| `client.py` | Laptop | 30 Hz control loop with 8-tick history, dry-run default, drift/jump/travel safety guards, real follower, `--sim`, or `--fake-robot` |
+| `sim.py` | Laptop | MuJoCo NexArm stand-in for `client.py --sim` (uses external MJCF model under `third_party/`) |
+| `replay_eval.py` | Laptop | Offline evaluation comparing model 32-step plans against recorded human actions (`model` vs `hold`) |
+| `lab13.py` | Windows / Linux | Separate coursework ACT training script on vast.ai RTX 4090 (independent of F3A) |
 
-## Einmalig vorbereiten
+## One-Time Setup
 
-1. `cloud/.env.example` nach `cloud/.env` kopieren und `VASTAI_API_KEY` sowie `HF_TOKEN`
-   eintragen. Der Hugging-Face-Account braucht die Freigabe für **beide** Repos:
-   `black-forest-labs/flux-3-action-so101` und `black-forest-labs/flux-3-action-base`.
-2. Ein SSH-Schlüssel ohne Passphrase unter `~/.ssh/id_ed25519` (sonst `SSH_KEY_PATH` setzen).
-   Neu anlegen: `ssh-keygen -t ed25519`.
-3. Guthaben auf dem vast.ai-Account.
+1. Copy `cloud/.env.example` to `cloud/.env` (gitignored) and set:
+   - `HF_TOKEN` — read token with accepted access to `black-forest-labs/flux-3-action-so101` and `flux-3-action-base` (plus any private dataset).
+   - `VASTAI_API_KEY` — required only for `deploy.py`.
+   - `SSH_KEY_PATH` — optional for `deploy.py` (default `~/.ssh/id_ed25519`, no passphrase).
+2. For **Google Colab**, install `google-colab-cli` in WSL Ubuntu / Linux / macOS:
+   ```bash
+   uv tool install --with keyrings.alt google-colab-cli
+   # In headless WSL (no OS keyring), persist the OAuth token in a local file:
+   echo 'export PYTHON_KEYRING_BACKEND=keyrings.alt.file.PlaintextKeyring' >> ~/.bashrc
+   export PYTHON_KEYRING_BACKEND=keyrings.alt.file.PlaintextKeyring
+   colab usage
+   ```
 
-## Starten
+## Option A — LoRA Training on Google Colab (`colab.py`)
 
-```powershell
-cd C:\Users\mario\robot\lerobot-nexarm
-uv run cloud/deploy.py up
+Run in **WSL Ubuntu** (`cd /mnt/c/Users/mario/robot/lerobot-nexarm`). Pulls datasets from the Hugging Face Hub, runs idempotent setup + training in a single `colab exec --timeout 0` job, and pushes `checkpoints/last/` plus the run log to a private Hugging Face model repo (`--output-repo`, default `<owner>/nexarm_lora_<run>`).
+
+```bash
+# 1. Quick 40-step probe (tries A100, falls back to G4)
+python3 cloud/colab.py train \
+  --dataset-repo Mario12355/nexarm_chess_v1 \
+  --run chess_probe --steps 40
+
+# 2. Inspect loss curve (downloads /content/logs/<run>.log)
+python3 cloud/colab.py curves --run chess_probe
+
+# 3. Full run with automatic session stop on exit (success or failure)
+python3 cloud/colab.py train \
+  --dataset-repo Mario12355/nexarm_chess_v1 \
+  --run chess_v1 --stop-after
+
+# Download the trained adapter locally from the Hub:
+hf download Mario12355/nexarm_lora_chess_v1 --local-dir outputs/lora/chess_v1
+
+# Check credits or stop manually:
+python3 cloud/colab.py status
+python3 cloud/colab.py stop
 ```
 
-Das kostet Geld. Ablauf:
+- **Resume across sessions:** pass `--resume` to restore `checkpoints/last/` from `--output-repo` if `/content/lerobot/outputs/<run>` does not exist on the VM.
+- **GPU fallback:** `--gpu A100,G4` (default) tries each GPU in order; env vars like `COLAB_CLI_ASSIGN_RETRIES` pass through unchanged.
+- **Token hygiene:** `HF_TOKEN` is uploaded as `/content/.hf_token`, deleted immediately after `export` in `job.sh` (and via bash `trap` / Python `colab rm` fallback), and never enters CLI args or cell text.
 
-1. Günstigstes Angebot suchen (1× RTX 5090, 120 GB Disk, verifiziert, nicht in China) und
-   mieten. Liegt der Preis über `--max-price` (Standard 1 $/h), bricht das Skript vorher ab.
-2. Auf die Instanz warten, SSH-Schlüssel anhängen.
-3. `setup_remote.sh` ausführen: LeRobot am Projekt-Pin, Torch 2.11 (cu128), NATTEN, ffmpeg,
-   dann `hf download` beider Pakete (ca. 25 GB) und Serverstart in tmux.
-4. SSH-Tunnel öffnen und warten, bis das Modell geladen ist.
+## Option B — Training & Inference on vast.ai (`deploy.py`)
 
-Danach steht `READY` im Terminal und die API ist unter <http://127.0.0.1:8000> erreichbar
-(`/docs` zeigt das Schema). Der erste Lauf dauert etwa 20 bis 30 Minuten, vor allem wegen
-des Downloads.
-
-`Strg+C` schließt nur den Tunnel. **Die Instanz läuft und kostet weiter**, bis:
+Run from Windows PowerShell (`cd C:\Users\mario\robot\lerobot-nexarm`). Manages a single RTX 5090 instance identified by label `nexarm-f3a` (`--max-price` default `1.0 $/h`).
 
 ```powershell
-uv run cloud/deploy.py down            # stoppen, Disk bleibt (kleine Lagerkosten)
-uv run cloud/deploy.py down --destroy  # löschen, auch Modell und Umgebung
-```
-
-Ein erneutes `up` verwendet die vorhandene Instanz (erkannt am Label `nexarm-f3a`) und
-überspringt die Einrichtung, wenn der Server schon läuft. Nach Änderungen an `server.py`:
-`uv run cloud/deploy.py up --redeploy`. Zustand prüfen: `uv run cloud/deploy.py status`.
-
-## API
-
-`POST /predict`
-
-```json
-{
-  "task": "put the blue block into the bowl",
-  "frames": [
-    {
-      "image_scene": "<base64 JPEG>",
-      "image_wrist": "<base64 JPEG>",
-      "state": [0, 0, 0, 0, 0, 50],
-      "last_command": null
-    }
-  ]
-}
-```
-
-- `frames`: älteste zuerst, neueste zuletzt. Der Checkpoint erwartet 8 Zeitschritte. Sind es
-  weniger (Episodenbeginn), wird der älteste Frame vorne wiederholt.
-- `state` und `last_command`: fünf Armgelenke in Grad, Greifer 0 bis 100, in der Reihenfolge
-  des Plugins. `last_command` ist der Befehl, der direkt vor diesem Frame an den Arm ging;
-  `null` am Episodenbeginn.
-- Antwort: `commands` mit 32 absoluten Befehlen in denselben Einheiten und `seconds`.
-
-Der Server merkt sich nichts zwischen zwei Anfragen. Er setzt Policy und Prozessoren bei
-jeder Anfrage zurück.
-
-## Arm steuern: `client.py`
-
-Der Client läuft auf dem Laptop in der Plugin-Umgebung. Er beobachtet Arm und Kameras,
-holt 32 Befehle vom Server, prüft den ersten und führt sie mit 30 Hz aus. Dabei schreibt
-er jeden Takt mit und schickt beim nächsten Plan die letzten acht als Historie. Während
-der Server rechnet, sendet er nichts und der Arm hält seine Position.
-
-```powershell
-# 1. Ohne Arm und ohne Kameras: testet Server und Tunnel
-uv run python cloud/client.py --task "put the blue block into the bowl" --fake-robot
-
-# 2. Mit Arm, aber ohne Bewegung (Dry-run ist Standard)
-uv run python cloud/client.py --task "put the blue block into the bowl" --config examples/nexarm/inference.yaml
-
-# 3. Mit Bewegung
-uv run python cloud/client.py --task "put the blue block into the bowl" --config examples/nexarm/inference.yaml --execute
-```
-
-- **Dry-run:** Ohne `--execute` geht kein Befehl an den Arm. Der Follower wird trotzdem
-  verbunden und hält mit eingeschaltetem Drehmoment seine Position.
-- **Kalibrierung:** Mit `--config` bricht der Client vor dem Verbinden ab, wenn keine
-  gültige Follower-Kalibrierung vorliegt.
-- **Kameras:** Die YAML muss `scene` (feste Außenkamera) und `wrist` definieren.
-- **Sprungprüfung:** Liegt der erste Befehl eines Plans mehr als 15° (Greifer 30) vom
-  gemessenen Zustand entfernt, wird der Plan verworfen und die Schleife endet
-  (`--arm-jump`, `--gripper-jump`).
-- **Timeout:** Antwortet der Server nicht innerhalb von 5 s (`--timeout`), endet die Schleife.
-- **Ende:** nach `--duration` Sekunden (Standard 30) oder mit `Strg+C`. Der Arm hält danach
-  weiter seine Position.
-- **Log:** eine Zeile pro Plan in `outputs/cloud_client.jsonl` (Latenz, Zustand, erster und
-  letzter Befehl).
-
-Vor dem ersten `--execute`: Koordinatenlimits in der Hiwonder-Software setzen, freien
-Arbeitsbereich schaffen und eine Person an den Netzschalter stellen.
-
-## LoRA-Training auf eigenen Aufnahmen
-
-Hintergrund, Datenlage und offene Fragen stehen in `docs/LORA.md`. Die Befehle sind noch
-nicht gegen vast.ai gelaufen.
-
-```powershell
-# Probelauf: zeigt Speicherbedarf und Zeit pro Schritt, kostet wenige Minuten
-uv run cloud/deploy.py train --dataset outputs/datasets/nexarm_f3a_stack_boxes_v1 --run probe --steps 40
+# LoRA training (local dataset OR Hugging Face --dataset-repo; use --batch-size 1 on 32 GB)
+uv run cloud/deploy.py train --dataset-repo Mario12355/nexarm_chess_v1 --run chess_v1 --batch-size 1
 uv run cloud/deploy.py logs
+uv run cloud/deploy.py curves --run chess_v1
+uv run cloud/deploy.py fetch --run chess_v1
 
-# Volles Training nach BFLs Rezept (10 000 Mikroschritte)
-uv run cloud/deploy.py train --dataset outputs/datasets/nexarm_f3a_stack_boxes_v1
-uv run cloud/deploy.py logs          # Strg+C beendet nur das Zusehen
+# Serve base checkpoint or a trained adapter behind local tunnel http://127.0.0.1:8000
+uv run cloud/deploy.py up
+uv run cloud/deploy.py up --adapter outputs/lora/chess_v1/pretrained_model
+uv run cloud/deploy.py up --adapter-run chess_v1 --step 8000
+uv run cloud/deploy.py up --adapter-remote /workspace/adapters/pretrained_model
+uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_chess_v1 --adapter-subdir pretrained_model
 
-# Ergebnis sichern, dann erst die Instanz stoppen oder löschen
-uv run cloud/deploy.py fetch
-uv run cloud/deploy.py down
-
-# Später mit dem trainierten Adapter servieren
-uv run cloud/deploy.py up --adapter outputs/lora/nexarm_lora/pretrained_model
+# Status & billing control (Ctrl+C only closes the tunnel!)
+uv run cloud/deploy.py status
+uv run cloud/deploy.py down            # stop compute billing (disk remains)
+uv run cloud/deploy.py down --destroy  # delete instance and disk
 ```
 
-Ohne Roboter prüfen, ob ein Adapter etwas gelernt hat (Server muss laufen):
+- Training and serving never run at the same time (mutually guarded via `tmux` sessions `train` and `f3a`).
+- Uploads resume automatically at the last remote byte and verify SHA-256 before extraction. If Windows OpenSSH drops uploads, set `$env:NEXARM_SSH_PATH = 'C:\Program Files\Git\usr\bin\ssh.exe'`.
+
+## Running the Client & Offline Eval
+
+All clients connect to `http://127.0.0.1:8000` (real server behind tunnel, or local mock `uv run cloud/server.py --mock`).
 
 ```powershell
+# 1. End-to-end tunnel check without hardware
+uv run python cloud/client.py --task "move the white pawn from e2 to e4" --fake-robot
+
+# 2. Offline replay evaluation on held-out episodes
 uv run python cloud/replay_eval.py --dataset outputs/datasets/nexarm_f3a_stack_boxes_v1 --episodes 14 15 16 17
-```
 
-Das Skript spielt dem Modell aufgezeichnete Momente vor und vergleicht seine 32 geplanten
-Befehle mit denen des Menschen. `hold` ist der Fehler, wenn der Arm einfach stehen bliebe;
-ein brauchbares Modell liegt deutlich darunter. Die Episoden 14 bis 17 hält das Training
-zurück. Ein kleiner Fehler beweist nicht, dass der Arm die Aufgabe löst.
-
-- `train` mietet oder verwendet die Instanz, installiert wie `up`, startet aber keinen
-  Server, lädt das Dataset hoch und startet das Training in der tmux-Sitzung `train`. Es
-  läuft ohne offenes Terminal weiter. Log: `/workspace/train.log`.
-- `logs` zeigt die Speicherbelegung der GPU und folgt dem Log.
-- `curves` speichert das Log lokal und druckt den Verlauf als Tabelle: Trainingsfehler in
-  etwa 20 Zeilen, darunter jede Auswertung auf den zurückgehaltenen Episoden.
-- `--step N` bei `fetch` und `up --adapter-run` wählt statt des letzten Stands den nach N
-  Mikroschritten, zum Beispiel `--step 8000`.
-- `fetch` lädt den letzten gespeicherten Stand (normal und EMA) nach `outputs/lora/<run>`.
-  Gespeichert wird alle 500 Mikroschritte und am Ende.
-- Ein abgebrochenes Training setzt `train --dataset … --resume` fort.
-- Training und Server laufen nicht gleichzeitig; beide brauchen den GPU-Speicher.
-- Die Instanz kostet auch nach dem Ende des Trainings weiter, bis `down` gelaufen ist.
-  `down --destroy` vor `fetch` löscht das Ergebnis.
-
-## Ohne Arm: simulierter NexArm in MuJoCo
-
-`--sim` ersetzt den Arm durch ein MuJoCo-Modell. Der Client bekommt gerenderte Bilder der
-Szenen- und Handkamera und Gelenkwerte aus der Physik; auf dem Tisch stehen eine kleine und
-eine große Box. Das Armmodell stammt aus einem fremden Repo und wird nicht mit eingecheckt:
-
-```powershell
-git clone --depth 1 https://github.com/khanhthanhdev/lerobot-nexarm.git third_party/khanhthanhdev-lerobot-nexarm
-git -C third_party/khanhthanhdev-lerobot-nexarm lfs pull --include "sim/assets/**"
-
+# 3. MuJoCo simulation
 uv run --with mujoco python cloud/client.py --task "put the small box on top of the big box" `
   --sim third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/scene.xml `
   --video outputs/sim.mp4 --execute
+
+# 4. Real NexArm follower (dry-run is default; add --execute only after safety checks)
+uv run python cloud/client.py --task "move the white pawn from e2 to e4" --config examples/nexarm/inference.yaml
 ```
 
-- Die Simulation prüft die Schleife, die Sicherheitslogik und grob die Bewegungsrichtungen.
-  Ob das Modell die Aufgabe am echten Arm löst, zeigt sie nicht.
-- Die Einheiten entsprechen der Kalibrierung der Aufnahmen vom 13.11.: 0° ist Hiwonders
-  Grundstellung, Greifer 0 ist offen und 100 geschlossen. Geprüft durch Nachspielen einer
-  echten Episode; die Richtungen von `shoulder_pan` und `wrist_roll` sind ungeprüft.
-- Die Simulation läuft langsamer als Echtzeit (auf dem Laptop etwa 18 Takte pro Sekunde).
-  Die simulierte Zeit stimmt trotzdem: Jeder Takt rechnet 1/30 s Physik.
-- Mit `--execute` bewegt sich nur der simulierte Arm.
+**Client safety defaults:** dry-run unless `--execute`, pre-execution state drift check, per-step jump guard (`--arm-jump 15`, `--gripper-jump 30`), optional `--max-arm-travel`, `--max-plans`, `--timeout 30`, and JSONL logging to `outputs/cloud_client.jsonl`.
 
-Ohne GPU eine Bewegung sehen: `uv run cloud/server.py --mock-sweep --port 8011` starten und
-den Client mit `--url http://127.0.0.1:8011` aufrufen. Dieser Mock fährt langsam zwischen
-zwei Stellungen hin und her. Er ist nur für die Simulation gedacht; mit dem echten Arm und
-`--execute` würde er den Arm bewegen.
-
-## Lokal ohne GPU testen
+## Local Tests (No GPU, No Cloud, No Hardware)
 
 ```powershell
-uv run cloud/server.py --mock
+uv run pytest tests/test_colab.py tests/test_cloud.py tests/test_cloud_client.py
+uv run --with fastapi --with httpx pytest tests/test_cloud.py tests/test_cloud_client.py
 ```
-
-Der Mock lädt kein Modell und gibt den gemessenen Zustand 32-mal zurück. Tests:
-
-```powershell
-uv run --with fastapi --with httpx pytest tests/test_cloud.py
-```
-
-## Wenn etwas hängt
-
-- Log auf der Instanz: `/workspace/server.log`. Die tmux-Sitzung heißt `f3a`.
-- `model failed to load`: meistens fehlt die HF-Freigabe für eines der beiden Repos.
-- `SSH did not come up`: Schlüssel mit Passphrase oder falscher `SSH_KEY_PATH`.
-- Port 8000 lokal belegt (z. B. vom Mock): `--port 8001`.

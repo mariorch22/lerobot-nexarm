@@ -8,7 +8,7 @@ Without --execute nothing is sent to the arm: plans are only requested, checked 
 --fake-robot needs no arm and no cameras; it tests the server and the tunnel end to end.
 --sim SCENE.xml drives a simulated NexArm in MuJoCo instead (see cloud/sim.py).
 
-Loop: observe -> ask the server for 32 commands -> check the first one -> send them at 30 Hz
+Loop: observe -> ask the server for 32 commands -> check the plan -> send it at 30 Hz
 while recording every tick -> repeat with the last 8 ticks as history. While the server is
 planning, no command is sent and the arm holds its position.
 """
@@ -17,27 +17,65 @@ import argparse
 import base64
 import collections
 import json
+import math
 import time
 import urllib.request
 from pathlib import Path
 
 import cv2
 import numpy as np
+import torch
+import torch.nn.functional as F  # noqa: N812
 from lerobot.utils.robot_utils import precise_sleep
 
 from lerobot_robot_nexarm.bus import JOINT_NAMES
+from lerobot_robot_nexarm.so101_mapping import SO101Mapping, load_so101_mapping
 
 KEYS = [f"{name}.pos" for name in JOINT_NAMES]  # arm joints in degrees, gripper 0..100
 HISTORY = 8  # consecutive control ticks the SO-101 checkpoint is conditioned on (n_obs_steps)
+PLAN_STEPS = 32
+IMAGE_HW = (256, 256)  # per-camera cell in Flux3Config(camera_layout="side_by_side", canvas_hw=(256, 512))
+DEFAULT_TIMEOUT = 30.0
+
+
+def resize_for_flux3(rgb: np.ndarray, size: tuple[int, int] = IMAGE_HW) -> np.ndarray:
+    """Resize RGB uint8 image identically to FLUX 3 Action's ``side_by_side`` canvas composer.
+
+    Matches ``lerobot.policies.flux3.f3.packing.compose_canvas`` (no crop; full-frame
+    ``F.interpolate(..., size=size, mode="bilinear", align_corners=False, antialias=True)``
+    on float32 ``[0, 1]``).
+    """
+    if rgb.shape[:2] == size:
+        return np.ascontiguousarray(rgb)
+    tensor = torch.from_numpy(np.ascontiguousarray(rgb)).permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
+    resized = F.interpolate(tensor, size=size, mode="bilinear", align_corners=False, antialias=True)
+    return resized[0].permute(1, 2, 0).mul_(255.0).round_().clamp_(0, 255).to(torch.uint8).numpy()
 
 
 def encode_image(rgb: np.ndarray, quality: int = 90) -> str:
-    """Squash to 256x256 (what the model uses anyway) and encode as base64 JPEG."""
-    small = cv2.resize(rgb, (256, 256), interpolation=cv2.INTER_AREA)
+    """Downscale to 256x256 with the exact FLUX3 resize and encode as base64 JPEG."""
+    small = resize_for_flux3(rgb, IMAGE_HW)
     ok, jpeg = cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])  # OpenCV wants BGR
     if not ok:
         raise ValueError("JPEG encoding failed")
     return base64.b64encode(jpeg.tobytes()).decode()
+
+
+def encode_request_body(task: str, frames: list[dict]) -> bytes:
+    """Serialize a ``/predict`` payload as UTF-8 JSON bytes."""
+    return json.dumps({"task": task, "frames": frames}).encode()
+
+
+def _parse_server_seconds(answer: dict) -> float | None:
+    value = answer.get("seconds") if isinstance(answer, dict) else None
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    ):
+        return float(value)
+    return None
 
 
 def jump(state: list[float], command: list[float], arm_limit: float, gripper_limit: float) -> str | None:
@@ -49,11 +87,30 @@ def jump(state: list[float], command: list[float], arm_limit: float, gripper_lim
     return None
 
 
+def plan_commands(answer: dict) -> list[list[float]]:
+    commands = answer.get("commands") if isinstance(answer, dict) else None
+    if not isinstance(commands, list) or len(commands) != PLAN_STEPS:
+        raise ValueError(f"expected {PLAN_STEPS} commands")
+    for step, command in enumerate(commands, start=1):
+        if not isinstance(command, list) or len(command) != len(KEYS):
+            raise ValueError(f"command {step} must contain {len(KEYS)} joint values")
+        if not all(type(value) in (float, int) and math.isfinite(value) for value in command):
+            raise ValueError(f"command {step} contains non-finite or non-numeric joint values")
+    return commands
+
+
+def require_ready(url: str, timeout: float) -> None:
+    with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
+        health = json.load(response)
+    if not isinstance(health, dict) or health.get("status") != "ready":
+        raise ValueError(f"{url}/health did not report ready")
+
+
 def http_predict(url: str, timeout: float):
     """Return predict(task, frames) -> response dict for a running server."""
 
     def predict(task: str, frames: list[dict]) -> dict:
-        body = json.dumps({"task": task, "frames": frames}).encode()
+        body = encode_request_body(task, frames)
         request = urllib.request.Request(f"{url}/predict", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)
@@ -93,9 +150,18 @@ class Client:
         fps: float = 30.0,
         arm_jump: float = 15.0,
         gripper_jump: float = 30.0,
+        max_arm_travel: float | None = None,
         jpeg_quality: int = 90,
         log_path: Path | None = None,
+        mapping: SO101Mapping | None = None,
     ):
+        if (
+            mapping is not None
+            and getattr(getattr(robot, "config", None), "so101_mapping_path", None) is not None
+        ):
+            raise ValueError(
+                "SO-101 mapping is enabled on both robot and Client; configure it in only one place."
+            )
         self.robot, self.predict, self.task, self.execute = robot, predict, task, execute
         self.fps, self.arm_jump, self.gripper_jump, self.jpeg_quality = (
             fps,
@@ -104,48 +170,110 @@ class Client:
             jpeg_quality,
         )
         self.log_path = log_path
+        self.max_arm_travel = max_arm_travel
+        self.mapping = mapping
         self.frames = collections.deque(maxlen=HISTORY)  # the newest ticks, oldest first
         self.last_command = None  # what was really sent to the arm; stays None in dry-run
 
     def observe(self) -> list[float]:
         """Read the arm and both cameras and remember this tick for the next plan."""
         observation = self.robot.get_observation()
-        state = [float(observation[key]) for key in KEYS]
+        state_nexarm = [float(observation[key]) for key in KEYS]
+        model_state = self.mapping.forward_vector(state_nexarm) if self.mapping is not None else state_nexarm
         self.frames.append(
             {
                 "image_scene": encode_image(observation["scene"], self.jpeg_quality),
                 "image_wrist": encode_image(observation["wrist"], self.jpeg_quality),
-                "state": state,
+                "state": model_state,
                 "last_command": self.last_command,
             }
         )
-        return state
+        return state_nexarm
 
     def log(self, **entry):
         if self.log_path is not None:
             with self.log_path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(entry) + "\n")
 
-    def run(self, duration: float | None = None) -> str:
+    def plan_problem(self, state: list[float], commands: list[list[float]]) -> str | None:
+        if not all(math.isfinite(value) for value in state):
+            return "measured state contains non-finite joint values"
+        previous = state
+        for step, command in enumerate(commands, start=1):
+            if problem := jump(previous, command, self.arm_jump, self.gripper_jump):
+                return f"{problem} (command {step})"
+            if self.max_arm_travel is not None:
+                if problem := jump(state, command, self.max_arm_travel, math.inf):
+                    return f"{problem} (travel from plan start, command {step})"
+            previous = command
+        return None
+
+    def run(self, duration: float | None = None, *, max_plans: int | None = None) -> str:
         """Plan and execute until something stops the loop; return the reason."""
         end = None if duration is None else time.perf_counter() + duration
         state = self.observe()
         plan = 0
         while end is None or time.perf_counter() < end:
+            frames = list(self.frames)
+            payload_bytes = len(encode_request_body(self.task, frames))
+            plan += 1
+            entry = {
+                "time": time.time(),
+                "plan": plan,
+                "task": self.task,
+                "state": state,
+                "n_frames": len(frames),
+                "payload_bytes": payload_bytes,
+            }
             start = time.perf_counter()
             try:
-                answer = self.predict(self.task, list(self.frames))
+                answer = self.predict(self.task, frames)
+                latency = time.perf_counter() - start
+                commands_model = plan_commands(answer)
             except OSError as exc:  # timeout, connection refused, HTTP error
+                latency = time.perf_counter() - start
+                self.log(**entry, executed=False, latency_s=latency, error=str(exc))
+                print(
+                    f"plan {plan}: request failed after {latency:.2f} s "
+                    f"({payload_bytes / 1024:.1f} KB, {len(frames)} frames): {exc}",
+                    flush=True,
+                )
                 return f"server: {exc}"
-            latency = time.perf_counter() - start
-            commands = answer["commands"]
-            plan += 1
-            self.log(
-                time=time.time(), plan=plan, task=self.task, executed=self.execute, latency_s=latency,
-                server_s=answer.get("seconds"), state=state, first=commands[0], last=commands[-1],
-            )  # fmt: skip
-            problem = jump(state, commands[0], self.arm_jump, self.gripper_jump)
+            except (ValueError, OverflowError) as exc:
+                latency = time.perf_counter() - start
+                self.log(**entry, executed=False, latency_s=latency, error=str(exc))
+                return f"invalid server plan: {exc}"
+            server_s = _parse_server_seconds(answer)
+            network_s = max(0.0, latency - server_s) if server_s is not None else None
+            if self.mapping is not None:
+                entry.update(first_so101=commands_model[0], last_so101=commands_model[-1])
+                commands = [self.mapping.inverse_vector(cmd, clamp=True) for cmd in commands_model]
+            else:
+                commands = commands_model
+            entry.update(
+                latency_s=latency,
+                server_s=server_s,
+                network_s=network_s,
+                first=commands[0],
+                last=commands[-1],
+            )
+            if end is not None and time.perf_counter() >= end:
+                self.log(**entry, executed=False, sent_commands=0)
+                return "duration reached"
+            try:
+                observation = self.robot.get_observation()
+            except OSError as exc:
+                self.log(**entry, executed=False, sent_commands=0, phase="pre_execute_read", error=str(exc))
+                return f"follower read failed before plan {plan} (0 commands sent): {exc}"
+            fresh_state = [float(observation[key]) for key in KEYS]
+            entry["pre_execute_state"] = fresh_state
+            if drift := jump(state, fresh_state, self.arm_jump, self.gripper_jump):
+                self.log(**entry, executed=False, sent_commands=0, phase="state_changed", error=drift)
+                return f"plan {plan} rejected: measured state changed during inference: {drift}"
+            state = fresh_state
+            problem = self.plan_problem(state, commands)
             if problem:
+                self.log(**entry, executed=False, sent_commands=0, error=problem)
                 return f"jump guard rejected plan {plan}: {problem}"
 
             chunk_start = time.perf_counter()
@@ -157,16 +285,28 @@ class Client:
                 if self.execute:
                     # The plugin clips to the calibrated range and returns what it really sent.
                     sent = self.robot.send_action(dict(zip(KEYS, command, strict=True)))
-                    self.last_command = [float(sent[key]) for key in KEYS]
+                    sent_nexarm = [float(sent[key]) for key in KEYS]
+                    self.last_command = (
+                        self.mapping.forward_vector(sent_nexarm) if self.mapping is not None else sent_nexarm
+                    )
                 precise_sleep(max(0.0, chunk_start + (step + 1) / self.fps - time.perf_counter()))
                 state = self.observe()
+            sent_count = done if self.execute else 0
+            self.log(**entry, executed=sent_count > 0, sent_commands=sent_count)
             rate = done / max(time.perf_counter() - chunk_start, 1e-9)
             mode = "sent" if self.execute else "dry-run"
+            timing = (
+                f"{latency:.2f} s (server {server_s:.2f} s, network {network_s:.2f} s)"
+                if server_s is not None and network_s is not None
+                else f"{latency:.2f} s"
+            )
             print(
-                f"plan {plan}: {latency:.2f} s, {mode} at {rate:.1f} Hz, "
-                f"first {[round(v, 1) for v in commands[0]]}",
+                f"plan {plan}: {timing}, {payload_bytes / 1024:.1f} KB ({len(frames)} frames), "
+                f"{mode} at {rate:.1f} Hz, first {[round(v, 1) for v in commands[0]]}",
                 flush=True,
             )
+            if max_plans is not None and plan >= max_plans and done == len(commands):
+                return "plan limit reached"
         return "duration reached"
 
 
@@ -201,13 +341,39 @@ def main():
     parser.add_argument("--execute", action="store_true", help="really send commands to the arm")
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--duration", type=float, default=30.0, help="seconds (default 30)")
-    parser.add_argument("--timeout", type=float, default=5.0, help="seconds to wait for a plan (default 5)")
-    parser.add_argument("--arm-jump", type=float, default=15.0, help="degrees (default 15)")
-    parser.add_argument("--gripper-jump", type=float, default=30.0, help="percent points (default 30)")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help=f"seconds to wait for a plan (default {DEFAULT_TIMEOUT:g})",
+    )
+    parser.add_argument("--arm-jump", type=float, default=15.0, help="degrees per command (default 15)")
+    parser.add_argument("--gripper-jump", type=float, default=30.0, help="points per command (default 30)")
+    parser.add_argument("--max-arm-travel", type=float, help="maximum degrees per joint from plan start")
+    parser.add_argument("--max-plans", type=int, help="stop after this many plans")
     parser.add_argument("--log", type=Path, default=Path("outputs/cloud_client.jsonl"))
+    parser.add_argument(
+        "--so101-mapping",
+        type=Path,
+        default=None,
+        help=(
+            "JSON mapping file (e.g. calib/nexarm_to_so101.json) to convert "
+            "NexArm state <-> SO-101 policy commands"
+        ),
+    )
     args = parser.parse_args()
     if (args.config is not None) + args.fake_robot + (args.sim is not None) != 1:
         parser.error("give exactly one of --config, --fake-robot or --sim")
+    for arg in ("duration", "timeout", "arm_jump", "gripper_jump", "max_arm_travel", "max_plans"):
+        value = getattr(args, arg)
+        if value is not None and (not math.isfinite(value) or value <= 0):
+            parser.error(f"--{arg.replace('_', '-')} must be positive and finite")
+    url = args.url.rstrip("/")
+    if args.config:
+        try:
+            require_ready(url, min(args.timeout, 10.0))
+        except (OSError, ValueError) as exc:
+            parser.exit(1, f"Server unavailable at {url}. Check the SSH tunnel: {exc}\n")
 
     if args.sim:
         from sim import MujocoRobot  # needs mujoco: uv run --with mujoco python cloud/client.py ...
@@ -215,22 +381,30 @@ def main():
         robot = MujocoRobot(args.sim, args.video)
     else:
         robot = FakeRobot() if args.fake_robot else load_follower(args.config)
+    mapping = None
+    if args.so101_mapping is not None:
+        raw_cal = getattr(robot, "calibration_fpath", None)
+        cal_path = raw_cal if isinstance(raw_cal, Path) and raw_cal.is_file() else None
+        use_degrees = getattr(getattr(robot, "config", None), "use_degrees", True)
+        mapping = load_so101_mapping(args.so101_mapping, calibration_path=cal_path, use_degrees=use_degrees)
     args.log.parent.mkdir(parents=True, exist_ok=True)
     client = Client(
         robot,
-        http_predict(args.url, args.timeout),
+        http_predict(url, args.timeout),
         args.task,
         execute=args.execute,
         arm_jump=args.arm_jump,
         gripper_jump=args.gripper_jump,
+        max_arm_travel=args.max_arm_travel,
         log_path=args.log,
+        mapping=mapping,
     )
     print(
         "EXECUTE: commands are sent to the arm." if args.execute else "Dry-run: nothing is sent to the arm."
     )
     robot.connect()  # the real follower switches torque on and holds its position, also in dry-run
     try:
-        print("Stopped:", client.run(args.duration))
+        print("Stopped:", client.run(args.duration, max_plans=args.max_plans))
     except KeyboardInterrupt:
         print("Stopped: Ctrl+C")
     finally:

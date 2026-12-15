@@ -20,6 +20,7 @@ import pandas as pd
 from client import HISTORY, encode_image, http_predict
 
 from lerobot_robot_nexarm.bus import JOINT_NAMES
+from lerobot_robot_nexarm.so101_mapping import load_so101_mapping
 
 
 def video_frames(root: Path, episode: pd.Series, camera: str, indices: set[int]) -> dict[int, np.ndarray]:
@@ -49,36 +50,69 @@ def main():
     parser.add_argument("--moments", type=int, default=6, help="plans per episode (default 6)")
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument(
+        "--so101-mapping",
+        type=Path,
+        default=None,
+        help=(
+            "JSON mapping file (e.g. calib/nexarm_to_so101.json) to forward-map "
+            "raw NexArm state and inverse-map SO-101 commands"
+        ),
+    )
     args = parser.parse_args()
 
     root = args.dataset
     data = pd.concat(pd.read_parquet(f) for f in sorted((root / "data").rglob("*.parquet")))
     episodes = pd.concat(pd.read_parquet(f) for f in sorted((root / "meta/episodes").rglob("*.parquet")))
     episodes = episodes.set_index("episode_index")
-    task = pd.read_parquet(root / "meta/tasks.parquet").index[0]
+    default_task = str(pd.read_parquet(root / "meta/tasks.parquet").index[0])
     predict = http_predict(args.url, args.timeout)
+    mapping = load_so101_mapping(args.so101_mapping) if args.so101_mapping is not None else None
+    printed_sample = False
 
     model_errors, hold_errors = [], []
     for number in args.episodes:
+        ep_meta = episodes.loc[number]
+        ep_tasks = ep_meta["tasks"] if "tasks" in ep_meta else [default_task]
+        ep_task = str(ep_tasks[0])
         rows = data[data["episode_index"] == number]
         states = np.stack(rows["observation.state"].to_numpy()).astype(float)
         actions = np.stack(rows["action"].to_numpy()).astype(float)
         moments = [int(m) for m in np.linspace(HISTORY, len(rows) - 33, args.moments)]
         wanted = {i for m in moments for i in range(m - HISTORY + 1, m + 1)}
-        images = {
-            camera: video_frames(root, episodes.loc[number], camera, wanted) for camera in ("scene", "wrist")
-        }
+        images = {camera: video_frames(root, ep_meta, camera, wanted) for camera in ("scene", "wrist")}
         for moment in moments:
             frames = [
                 {
                     "image_scene": encode_image(images["scene"][i]),
                     "image_wrist": encode_image(images["wrist"][i]),
-                    "state": states[i].tolist(),
-                    "last_command": actions[i - 1].tolist(),  # the command sent right before this tick
+                    "state": (
+                        mapping.forward_vector(states[i].tolist())
+                        if mapping is not None
+                        else states[i].tolist()
+                    ),
+                    "last_command": (
+                        mapping.forward_vector(actions[i - 1].tolist())
+                        if mapping is not None
+                        else actions[i - 1].tolist()
+                    ),  # the command sent right before this tick
                 }
                 for i in range(moment - HISTORY + 1, moment + 1)
             ]
-            planned = np.array(predict(task, frames)["commands"])
+            planned_model = np.array(predict(ep_task, frames)["commands"])
+            if mapping is not None:
+                planned = np.array(
+                    [mapping.inverse_vector(cmd.tolist(), clamp=True) for cmd in planned_model]
+                )
+                if not printed_sample:
+                    print("Sample round-trip (ep", number, "tick", moment, "):")
+                    print("  raw state     :", [round(x, 2) for x in states[moment].tolist()])
+                    print("  sent SO-101   :", [round(x, 2) for x in frames[-1]["state"]])
+                    print("  pred SO-101[0]:", [round(float(x), 2) for x in planned_model[0].tolist()])
+                    print("  inv NexArm[0] :", [round(float(x), 2) for x in planned[0].tolist()])
+                    printed_sample = True
+            else:
+                planned = planned_model
             human = actions[moment : moment + 32]
             model_error = np.abs(planned - human).mean(axis=0)
             hold_error = np.abs(actions[moment - 1] - human).mean(axis=0)
@@ -90,7 +124,7 @@ def main():
             )
 
     model, hold = np.mean(model_errors, axis=0), np.mean(hold_errors, axis=0)
-    print(f"\nTask: {task}\nMean absolute error over {len(model_errors)} plans of 32 commands:")
+    print(f"\nEpisodes: {args.episodes}\nMean absolute error over {len(model_errors)} plans of 32 commands:")
     for name, m, h in zip(JOINT_NAMES, model, hold, strict=True):
         print(f"  {name:14s} model {m:6.2f}   hold {h:6.2f}")
     print(f"  arm joints     model {model[:5].mean():6.2f}   hold {hold[:5].mean():6.2f}   (degrees)")

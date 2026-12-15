@@ -1,6 +1,7 @@
 """Cloud bridge logic without GPU, vast.ai, SSH or model weights."""
 
 import base64
+import hashlib
 import importlib.util
 import io
 import sys
@@ -40,17 +41,140 @@ def test_ssh_endpoint_prefers_direct_port_and_falls_back_to_proxy():
     assert deploy.ssh_endpoint({"actual_status": "loading"}) is None
 
 
+@pytest.mark.parametrize(("codes", "exists"), [([255, 0xFFFFFFFF, 0], True), ([1], False)])
+def test_remote_checkpoint_check_distinguishes_a_missing_path_from_a_disconnect(monkeypatch, codes, exists):
+    deployment = object.__new__(deploy.Deployment)
+    remaining = iter(codes)
+    path = "/workspace/lerobot/outputs/run/checkpoints/001000/pretrained_model"
+
+    def ssh(command, *, check, quiet):
+        assert command == f"test -d {path}" and not check
+        return next(remaining)
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    monkeypatch.setattr(deploy.time, "sleep", lambda _: None)
+    assert deployment.remote_directory_exists(path) is exists
+    assert list(remaining) == []
+
+
+def test_ssh_upload_can_use_an_explicit_client_without_a_terminal(monkeypatch):
+    from types import SimpleNamespace
+
+    deployment = object.__new__(deploy.Deployment)
+    deployment.host, deployment.port = "ssh.example.test", 40022
+    deployment.key = Path("test-key")
+    monkeypatch.delenv("NEXARM_SSH_PATH", raising=False)
+    assert deployment.ssh_command()[0] == "ssh"
+
+    client = r"C:\Program Files\Git\usr\bin\ssh.exe"
+    monkeypatch.setenv("NEXARM_SSH_PATH", client)
+
+    def run(args, *, stdin, **kwargs):
+        assert args[:2] == [client, "-T"]
+        assert args[-2] == "root@ssh.example.test"
+        command = args[-1]
+        if command.startswith("if [ -f "):
+            return SimpleNamespace(returncode=0, stdout=b"0\n")
+        if command.startswith("dd "):
+            assert stdin.read() == (CLOUD / "server.py").read_bytes().replace(b"\r\n", b"\n")
+        elif command.startswith("printf "):
+            assert " | sha256sum -c - && mv -T -- " in command
+            assert command.endswith(" /workspace/server.py")
+        else:
+            assert command == "mkdir -p -- /workspace"
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(deploy.subprocess, "run", run)
+    deployment.upload("server.py")
+
+
+def test_train_reuses_existing_setup_without_renting_or_uploading_setup_scripts(tmp_path, monkeypatch):
+    dataset = tmp_path / "dataset"
+    (dataset / "meta").mkdir(parents=True)
+    (dataset / "meta" / "info.json").write_text("{}")
+    deployment = object.__new__(deploy.Deployment)
+    commands = []
+    uploads = []
+    connections = []
+
+    def ssh(command, **kwargs):
+        commands.append(command)
+        return int(command.startswith(("tmux has-session ", "test -e ")))
+
+    def connect(max_price, **kwargs):
+        connections.append(max_price)
+        return {"id": 1}
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    monkeypatch.setattr(deployment, "connect", connect)
+    monkeypatch.setattr(deployment, "upload_dir", lambda *args: uploads.append(args))
+    monkeypatch.setattr(deployment, "upload", lambda *args: uploads.append(args))
+    deployment.train(1.0, dataset, "run", 1000, False, 1, reuse_setup=True)
+
+    assert connections == [None]
+    assert any('test "$(git rev-parse HEAD)"' in command for command in commands)
+    assert uploads == [
+        (dataset, "/workspace/data"),
+        ("train.sh", deploy.train_script("dataset", "run", 1000, False, 1).encode()),
+    ]
+    assert commands[-1].startswith("tmux new-session -d -s train ")
+
+
+def test_vast_train_supports_huggingface_dataset_repo(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    commands = []
+    uploads = []
+    downloads = []
+
+    def ssh(command, **kwargs):
+        commands.append(command)
+        return int(command.startswith(("tmux has-session ", "test -e ")))
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    monkeypatch.setattr(deployment, "connect", lambda max_price, **kw: {"id": 1})
+    monkeypatch.setattr(deployment, "setup", lambda env="": commands.append(f"SETUP:{env}"))
+    monkeypatch.setattr(deployment, "download_hf_dataset", downloads.append)
+    monkeypatch.setattr(deployment, "upload", lambda *args: uploads.append(args))
+    deployment.train(
+        1.0,
+        None,
+        "chess_v1",
+        40,
+        False,
+        1,
+        dataset_repo="Mario12355/nexarm_chess_v1",
+    )
+
+    assert downloads == ["Mario12355/nexarm_chess_v1"]
+    assert uploads == [
+        (
+            "train.sh",
+            deploy.train_script(
+                None,
+                "chess_v1",
+                40,
+                False,
+                1,
+                dataset_repo="Mario12355/nexarm_chess_v1",
+            ).encode(),
+        )
+    ]
+    assert commands[-1].startswith("tmux new-session -d -s train ")
+
+
 def test_train_script_follows_the_recipe_and_rejects_shell_characters():
     script = deploy.train_script("nexarm_f3a_stack_boxes_v1", "nexarm_lora", steps=40, resume=False)
     assert "--config_path=examples/flux3/lora.json" in script
     assert "--policy.path=models/flux-3-action-so101" in script
     assert "--dataset.root=/workspace/data/nexarm_f3a_stack_boxes_v1" in script
     assert "--output_dir=outputs/nexarm_lora" in script and script.rstrip().endswith("--steps=40")
+    assert "--eval_steps=0" in script
     assert "--steps" not in deploy.train_script("data", "run", steps=None, resume=False)
 
     small = deploy.train_script("data", "run", steps=None, resume=False, batch_size=1)
     assert "--batch_size=1" in small and "--accelerator.gradient_accumulation.steps=8" in small
     assert "--steps=20000" in small and "--save_freq=1000" in small  # same samples, divisible by 8
+    assert "--eval_steps=0" in small and "--eval_steps=1000" not in small
 
     resumed = deploy.train_script("data", "run", steps=40, resume=True)
     assert "--resume=true" in resumed and "train_config.json" in resumed and "--steps" not in resumed
@@ -73,24 +197,53 @@ def test_training_table_condenses_the_log_and_names_checkpoints():
     assert deploy.checkpoint(None) == "last" and deploy.checkpoint(3000) == "003000"
 
 
-def test_directories_survive_the_tar_stream_used_for_uploads(tmp_path):
+def test_upload_resumes_at_remote_byte_offset_and_verifies_before_install(tmp_path, monkeypatch):
     import subprocess
     import tarfile
+    from types import SimpleNamespace
 
     source = tmp_path / "dataset"
     (source / "meta").mkdir(parents=True)
     (source / "meta" / "info.json").write_text("{}")
     (source / "data.bin").write_bytes(bytes(range(256)) * 100)
-    # The same writer deploy.upload_dir uses, into a local process instead of ssh.
-    unpack = "import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode='r|')"
-    unpack += ".extractall(sys.argv[1], filter='data')"
-    reader = subprocess.Popen([sys.executable, "-c", unpack, str(tmp_path / "copy")], stdin=subprocess.PIPE)
-    with tarfile.open(fileobj=reader.stdin, mode="w|") as tar:
-        tar.add(source, arcname=source.name)
-    reader.stdin.close()
-    assert reader.wait() == 0
-    assert (tmp_path / "copy" / "dataset" / "data.bin").read_bytes() == (source / "data.bin").read_bytes()
-    assert (tmp_path / "copy" / "dataset" / "meta" / "info.json").read_text() == "{}"
+    deployment = object.__new__(deploy.Deployment)
+    remote_data = bytearray()
+    sent_offsets = []
+    remote_commands = []
+    run_locally = subprocess.run
+
+    def run(args, *, stdin, **kwargs):
+        command = args[-1]
+        if command.startswith("if [ -f "):
+            return SimpleNamespace(returncode=0, stdout=f"{len(remote_data)}\n".encode())
+
+        offset = len(remote_data)
+        assert f"seek={offset} " in command
+        sent_offsets.append(offset)
+        # A real local child reads from the inherited file handle at the resumed offset.
+        receiver = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
+        payload = run_locally([sys.executable, "-c", receiver], stdin=stdin, capture_output=True, check=True)
+        if not offset:
+            remote_data.extend(payload.stdout[:12345])
+            return SimpleNamespace(returncode=255)
+        remote_data.extend(payload.stdout)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(deployment, "ssh_command", lambda: ["mock-ssh"])
+    monkeypatch.setattr(deployment, "ssh", remote_commands.append)
+    monkeypatch.setattr(deploy.subprocess, "run", run)
+    monkeypatch.setattr(deploy.time, "sleep", lambda _: None)
+    deployment.upload_dir(source, "/workspace/data")
+
+    assert sent_offsets == [0, 12345]
+    mkdir, install = remote_commands
+    assert mkdir == "mkdir -p -- /workspace/data"
+    assert hashlib.sha256(remote_data).hexdigest() in install
+    extract_at = install.index("tar -xf")
+    assert install.index("sha256sum -c -") < extract_at < install.index("rm -rf -- /workspace/data")
+    with tarfile.open(fileobj=io.BytesIO(remote_data)) as archive:
+        assert archive.extractfile("dataset/data.bin").read() == (source / "data.bin").read_bytes()
+        assert archive.extractfile("dataset/meta/info.json").read() == b"{}"
 
 
 def jpeg(color) -> str:
@@ -139,3 +292,546 @@ def test_mock_server_returns_32_commands(server):
     assert response.status_code == 200
     assert response.json()["commands"] == [state] * 32
     assert client.post("/predict", json={"task": "x", "frames": []}).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Connectivity preflight tests
+# ---------------------------------------------------------------------------
+
+
+def test_preflight_all_pass(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    calls = []
+
+    def ssh(command, *, check, quiet, **kwargs):
+        calls.append(command)
+        return 0
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    assert deployment._run_preflight() == []
+    assert len(calls) == len(deploy.PREFLIGHT_HOSTS)
+    for host in deploy.PREFLIGHT_HOSTS:
+        assert any(host in c for c in calls), f"no curl for {host}"
+
+
+def test_preflight_some_fail(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    unreachable = {"huggingface.co", "astral.sh"}
+    calls = []
+
+    def ssh(command, *, check, quiet, **kwargs):
+        calls.append(command)
+        for host in unreachable:
+            if host in command:
+                return 7  # curl "failed to connect" exit code
+        return 0
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    result = deployment._run_preflight()
+    assert set(result) == unreachable
+    assert len(calls) == len(deploy.PREFLIGHT_HOSTS)
+
+
+def test_blocklist_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy, "BLOCKLIST_PATH", tmp_path / ".bad_vast_hosts.json")
+    assert deploy.load_blocklist() == set()
+
+    blocked = {"42", "7", "123"}
+    deploy.save_blocklist(blocked)
+    assert deploy.load_blocklist() == blocked
+
+    # Corrupted file returns empty set
+    deploy.BLOCKLIST_PATH.write_text("not json")
+    assert deploy.load_blocklist() == set()
+
+    # Missing file returns empty set
+    deploy.BLOCKLIST_PATH.unlink()
+    assert deploy.load_blocklist() == set()
+
+
+def test_rent_filters_blocklisted_machines(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.vast = type("VastMock", (), {})()  # dummy container for mocked methods
+    deployment.vast.search_offers = lambda query, **kwargs: [
+        {"id": 1, "dph_total": 0.5, "machine_id": 100, "geolocation": "US"},
+        {"id": 2, "dph_total": 0.6, "machine_id": 200, "geolocation": "EU"},
+        {"id": 3, "dph_total": 0.7, "machine_id": 300, "geolocation": "US"},
+    ]
+    deployment.vast.create_instance = lambda id, **kwargs: {"success": True, "new_contract": id}
+
+    monkeypatch.setattr(deployment, "known_hosts", deploy.Path("/tmp/nonexistent"))
+
+    # Without blocklist, picks cheapest (id=1, machine 100)
+    instance_id = deployment.rent(1.0)
+    assert instance_id == 1
+
+    # With blocklist containing machine 100, picks next cheapest (id=2, machine 200)
+    instance_id = deployment.rent(1.0, blocklist={"100"})
+    assert instance_id == 2
+
+    # With blocklist containing all machines, fails
+    with pytest.raises(SystemExit):
+        deployment.rent(1.0, blocklist={"100", "200", "300"})
+
+
+def test_connect_retry_on_preflight_failure(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.label = "test-label"
+    deployment.script = "cloud/deploy.py"
+    key_dir = deploy.Path("/tmp/fake-key")
+    deployment.key = key_dir
+
+    # Pretend the SSH key files exist
+    monkeypatch.setattr(deploy.Path, "is_file", lambda s: True)
+    monkeypatch.setattr(deploy.Path, "with_name", lambda s, n: key_dir / "id_ed25519.pub")
+    monkeypatch.setattr(deploy.Path, "read_text", lambda s: "ssh-ed25519 AAA...")
+
+    # No existing instance
+    monkeypatch.setattr(deployment, "instance", lambda: None)
+
+    rent_calls = []
+    destroy_calls = []
+    preflight_results = iter(
+        [
+            ["github.com"],  # attempt 1: github fails
+            ["huggingface.co"],  # attempt 2: huggingface fails
+            [],  # attempt 3: all pass
+        ]
+    )
+
+    def rent(max_price, blocklist=None):
+        rent_calls.append((max_price, blocklist.copy() if blocklist else None))
+        return len(rent_calls)  # instance_id = 1, 2, 3
+
+    monkeypatch.setattr(deployment, "rent", rent)
+    monkeypatch.setattr(
+        deployment,
+        "wait_running",
+        lambda instance_id, **kw: {
+            "id": instance_id,
+            "machine_id": 100 + instance_id,
+            "actual_status": "running",
+        },
+    )
+    monkeypatch.setattr(deployment, "_attach_ssh_key", lambda instance_id: None)
+    monkeypatch.setattr(deployment, "wait_ssh", lambda instance: None)
+    monkeypatch.setattr(deployment, "_run_preflight", lambda: next(preflight_results))
+    deployment.vast = type("VastMock", (), {})()
+    deployment.vast.destroy_instance = lambda id: destroy_calls.append(id)
+
+    # Mock blocklist IO
+    blocklist_state = set()
+    monkeypatch.setattr(deploy, "load_blocklist", lambda: blocklist_state)
+    monkeypatch.setattr(deploy, "save_blocklist", lambda s: blocklist_state.update(s))
+
+    result = deployment.connect(1.0)
+    assert result["id"] == 3
+    assert len(rent_calls) == 3
+    assert destroy_calls == [1, 2]
+    assert "101" in blocklist_state  # machine_id 100 + instance_id 1 = 101?
+    assert "102" in blocklist_state  # machine_id 100 + instance_id 2 = 102?
+
+
+def test_connect_gives_up_after_max_attempts(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.label = "test-label"
+    deployment.script = "cloud/deploy.py"
+    key_dir = deploy.Path("/tmp/fake-key")
+    deployment.key = key_dir
+
+    monkeypatch.setattr(deploy.Path, "is_file", lambda s: True)
+    monkeypatch.setattr(deploy.Path, "with_name", lambda s, n: key_dir / "id_ed25519.pub")
+    monkeypatch.setattr(deploy.Path, "read_text", lambda s: "ssh-ed25519 AAA...")
+    monkeypatch.setattr(deployment, "instance", lambda: None)
+
+    rent_calls = []
+    destroy_calls = []
+
+    def rent(max_price, blocklist=None):
+        rent_calls.append(max_price)
+        return len(rent_calls)
+
+    monkeypatch.setattr(deployment, "rent", rent)
+    monkeypatch.setattr(
+        deployment,
+        "wait_running",
+        lambda instance_id, **kw: {
+            "id": instance_id,
+            "machine_id": 100 + instance_id,
+            "actual_status": "running",
+        },
+    )
+    monkeypatch.setattr(deployment, "_attach_ssh_key", lambda instance_id: None)
+    monkeypatch.setattr(deployment, "wait_ssh", lambda instance: None)
+    monkeypatch.setattr(deployment, "_run_preflight", lambda: ["pypi.org"])
+    deployment.vast = type("VastMock", (), {})()
+    deployment.vast.destroy_instance = lambda id: destroy_calls.append(id)
+
+    blocklist_state = set()
+    monkeypatch.setattr(deploy, "load_blocklist", lambda: blocklist_state)
+    monkeypatch.setattr(deploy, "save_blocklist", lambda s: blocklist_state.update(s))
+
+    with pytest.raises(SystemExit) as exc:
+        deployment.connect(1.0)
+    assert "Gave up after 3 attempts" in str(exc.value)
+    assert len(rent_calls) == 3
+    assert len(destroy_calls) == 3
+
+
+def test_connect_reuse_preflight_failure_hint(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.label = "test-label"
+    deployment.script = "cloud/deploy.py"
+    key_dir = deploy.Path("/tmp/fake-key")
+    deployment.key = key_dir
+
+    monkeypatch.setattr(deploy.Path, "is_file", lambda s: True)
+    monkeypatch.setattr(deploy.Path, "with_name", lambda s, n: key_dir / "id_ed25519.pub")
+    monkeypatch.setattr(deploy.Path, "read_text", lambda s: "ssh-ed25519 AAA...")
+
+    existing = {"id": 42, "machine_id": 999, "actual_status": "running", "label": "test-label"}
+    monkeypatch.setattr(deployment, "instance", lambda: existing)
+    monkeypatch.setattr(deployment, "wait_running", lambda instance_id, **kw: existing)
+    monkeypatch.setattr(deployment, "_attach_ssh_key", lambda instance_id: None)
+    monkeypatch.setattr(deployment, "wait_ssh", lambda instance: None)
+    monkeypatch.setattr(deployment, "_run_preflight", lambda: ["github.com", "huggingface.co"])
+
+    with pytest.raises(SystemExit) as exc:
+        deployment.connect(None)
+    message = str(exc.value)
+    assert "cannot reach github.com, huggingface.co" in message
+    assert "down --destroy" in message
+
+
+def test_connect_reuse_no_preflight_when_flagged_off(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.label = "test-label"
+    key_dir = deploy.Path("/tmp/fake-key")
+    deployment.key = key_dir
+
+    monkeypatch.setattr(deploy.Path, "is_file", lambda s: True)
+    monkeypatch.setattr(deploy.Path, "with_name", lambda s, n: key_dir / "id_ed25519.pub")
+    monkeypatch.setattr(deploy.Path, "read_text", lambda s: "ssh-ed25519 AAA...")
+
+    existing = {"id": 42, "machine_id": 999, "actual_status": "running", "label": "test-label"}
+    monkeypatch.setattr(deployment, "instance", lambda: existing)
+    monkeypatch.setattr(deployment, "wait_running", lambda instance_id, **kw: existing)
+    monkeypatch.setattr(deployment, "_attach_ssh_key", lambda instance_id: None)
+    monkeypatch.setattr(deployment, "wait_ssh", lambda instance: None)
+
+    preflight_ran = []
+    monkeypatch.setattr(deployment, "_run_preflight", lambda: preflight_ran.append(True) or [])
+
+    result = deployment.connect(None, run_preflight=False)
+    assert result == existing
+    assert preflight_ran == []  # preflight was skipped
+
+
+def test_connect_new_instance_skips_preflight_when_flagged_off(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.label = "test-label"
+    key_dir = deploy.Path("/tmp/fake-key")
+    deployment.key = key_dir
+
+    monkeypatch.setattr(deploy.Path, "is_file", lambda s: True)
+    monkeypatch.setattr(deploy.Path, "with_name", lambda s, n: key_dir / "id_ed25519.pub")
+    monkeypatch.setattr(deploy.Path, "read_text", lambda s: "ssh-ed25519 AAA...")
+    monkeypatch.setattr(deployment, "instance", lambda: None)
+
+    def rent(max_price, blocklist=None):
+        return 1
+
+    monkeypatch.setattr(deployment, "rent", rent)
+    monkeypatch.setattr(
+        deployment,
+        "wait_running",
+        lambda instance_id, **kw: {
+            "id": 1,
+            "machine_id": 100,
+            "actual_status": "running",
+        },
+    )
+    monkeypatch.setattr(deployment, "_attach_ssh_key", lambda instance_id: None)
+    monkeypatch.setattr(deployment, "wait_ssh", lambda instance: None)
+
+    preflight_ran = []
+    monkeypatch.setattr(deployment, "_run_preflight", lambda: preflight_ran.append(True) or [])
+
+    result = deployment.connect(1.0, run_preflight=False)
+    assert result["id"] == 1
+    assert preflight_ran == []  # preflight was skipped
+
+
+# ---------------------------------------------------------------------------
+# up --adapter-remote, --adapter-repo, and fast setup marker skip tests
+# ---------------------------------------------------------------------------
+
+
+def _mock_tunnel_and_health(monkeypatch):
+    class FakeTunnel:
+        def __init__(self):
+            self.terminated = False
+
+        def poll(self):
+            return None
+
+        def wait(self):
+            return 0
+
+        def terminate(self):
+            self.terminated = True
+
+    tunnel = FakeTunnel()
+    monkeypatch.setattr(deploy.subprocess, "Popen", lambda *a, **kw: tunnel)
+    monkeypatch.setattr(deploy, "api_health", lambda port: {"status": "ready", "model": "RTX 5090"})
+    return tunnel
+
+
+def test_setup_marker_path_matches_setup_remote_sh():
+    marker = deploy.lora_common.setup_marker_path("/workspace", CLOUD / "setup_remote.sh")
+    script = (CLOUD / "setup_remote.sh").read_text(encoding="utf-8")
+    assert marker.startswith("/workspace/.setup_done_")
+    parts = marker.removeprefix("/workspace/.setup_done_").split("_")
+    assert len(parts) == 3
+    for rev in parts:
+        assert len(rev) == 40
+        assert rev in script
+
+
+def test_adapter_download_script_variants_and_validation():
+    default_sh = deploy.lora_common.adapter_download_script("Mario12355/nexarm_lora_chess")
+    assert (
+        "hf download --repo-type model Mario12355/nexarm_lora_chess "
+        "--include 'pretrained_model/*' --local-dir /workspace/adapters/Mario12355__nexarm_lora_chess"
+    ) in default_sh
+    assert (
+        "/workspace/adapters/Mario12355__nexarm_lora_chess/pretrained_model/adapter_config.json" in default_sh
+    )
+    assert "HF_TOKEN" not in default_sh
+
+    ema_sh = deploy.lora_common.adapter_download_script(
+        "Mario12355/nexarm_lora_chess", "pretrained_model_ema"
+    )
+    assert "--include 'pretrained_model_ema/*'" in ema_sh
+    assert (
+        "/workspace/adapters/Mario12355__nexarm_lora_chess/pretrained_model_ema/adapter_config.json" in ema_sh
+    )
+
+    root_sh = deploy.lora_common.adapter_download_script("Mario12355/flat_adapter", "")
+    assert "--include" not in root_sh
+    assert (
+        "hf download --repo-type model Mario12355/flat_adapter "
+        "--local-dir /workspace/adapters/Mario12355__flat_adapter"
+    ) in root_sh
+    assert "/workspace/adapters/Mario12355__flat_adapter/adapter_config.json" in root_sh
+
+    assert deploy.lora_common.adapter_remote_dir("Mario12355/flat_adapter", ".") == (
+        "/workspace/adapters/Mario12355__flat_adapter"
+    )
+
+    for bad in ("/abs/path", "../escape", "a/../b", "a; rm -rf /", "a//b"):
+        with pytest.raises(SystemExit):
+            deploy.lora_common.validate_adapter_subdir(bad)
+    for bad_remote in ("relative/path", "/workspace/../etc", "/workspace/a; rm -rf /"):
+        with pytest.raises(SystemExit):
+            deploy.lora_common.validate_remote_path(bad_remote)
+
+
+def test_up_adapter_remote_skips_upload_and_setup_when_marker_exists(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.host, deployment.port, deployment.key = "ssh.example.test", 22, Path("test-key")
+    marker = deploy.lora_common.setup_marker_path("/workspace", CLOUD / "setup_remote.sh")
+    remote_dir = "/workspace/adapters/pretrained_model"
+    existing_files = {f"{remote_dir}/adapter_config.json", marker, "/workspace/server.py"}
+
+    connect_calls = []
+    ssh_calls = []
+    inst = {
+        "id": 7,
+        "gpu_name": "RTX 5090",
+        "geolocation": "EU",
+        "dph_total": 0.5,
+        "actual_status": "running",
+    }
+    monkeypatch.setattr(
+        deployment,
+        "connect",
+        lambda max_price, **kw: connect_calls.append((max_price, kw)) or inst,
+    )
+    monkeypatch.setattr(deployment, "setup", lambda *a, **kw: pytest.fail("setup must be skipped"))
+    monkeypatch.setattr(deployment, "upload", lambda *a, **kw: pytest.fail("no upload expected"))
+    monkeypatch.setattr(deployment, "upload_dir", lambda *a, **kw: pytest.fail("no upload expected"))
+    monkeypatch.setattr(deployment, "remote_file_exists", lambda path: path in existing_files)
+
+    def ssh(command, **kwargs):
+        ssh_calls.append((command, kwargs))
+        return 1 if command == "tmux has-session -t train" else 0
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    tunnel = _mock_tunnel_and_health(monkeypatch)
+
+    deployment.up(1.0, 8000, False, None, None, adapter_remote=f"{remote_dir}/")
+
+    assert connect_calls == [(None, {"run_preflight": False})]
+    assert tunnel.terminated
+    launch_cmds = [cmd for cmd, _ in ssh_calls if "tmux new-session -d -s f3a" in cmd]
+    assert len(launch_cmds) == 1
+    assert f"--adapter {remote_dir}" in launch_cmds[0]
+    assert "env -u HF_TOKEN HF_HUB_OFFLINE=1" in launch_cmds[0]
+
+
+def test_up_adapter_remote_fails_when_adapter_config_missing(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    monkeypatch.setattr(deployment, "connect", lambda *a, **kw: {"id": 7})
+    monkeypatch.setattr(deployment, "ssh", lambda cmd, **kw: 1 if "tmux has-session" in cmd else 0)
+    monkeypatch.setattr(deployment, "remote_file_exists", lambda path: False)
+    monkeypatch.setattr(deployment, "setup", lambda *a, **kw: pytest.fail("setup must not run"))
+    monkeypatch.setattr(deployment, "upload_dir", lambda *a, **kw: pytest.fail("upload must not run"))
+
+    with pytest.raises(SystemExit) as exc:
+        deployment.up(1.0, 8000, False, None, None, adapter_remote="/workspace/adapters/missing")
+    assert "adapter_config.json" in str(exc.value)
+
+
+def test_up_adapter_repo_restart_skips_setup_and_pipes_token_via_stdin(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.host, deployment.port, deployment.key = "ssh.example.test", 22, Path("test-key")
+    marker = deploy.lora_common.setup_marker_path("/workspace", CLOUD / "setup_remote.sh")
+    token = "hf_super_secret_token_123"
+    monkeypatch.setenv("HF_TOKEN", token)
+
+    connect_calls = []
+    uploads = []
+    ssh_calls = []
+
+    inst = {
+        "id": 9,
+        "gpu_name": "RTX 5090",
+        "geolocation": "EU",
+        "dph_total": 0.5,
+        "actual_status": "running",
+    }
+    monkeypatch.setattr(
+        deployment,
+        "connect",
+        lambda max_price, **kw: connect_calls.append((max_price, kw)) or inst,
+    )
+    monkeypatch.setattr(deployment, "setup", lambda *a, **kw: pytest.fail("setup must be skipped via marker"))
+    monkeypatch.setattr(
+        deployment, "remote_file_exists", lambda path: path in {marker, "/workspace/server.py"}
+    )
+    monkeypatch.setattr(deployment, "upload", lambda name, content=None: uploads.append((name, content)))
+
+    def ssh(command, **kwargs):
+        ssh_calls.append((command, kwargs))
+        return 1 if command == "tmux has-session -t train" else 0
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    tunnel = _mock_tunnel_and_health(monkeypatch)
+
+    deployment.up(
+        1.0,
+        8000,
+        False,
+        None,
+        None,
+        adapter_repo="Mario12355/nexarm_lora_chess_v2",
+        adapter_subdir="pretrained_model",
+    )
+
+    assert connect_calls == [(1.0, {"run_preflight": True})]
+    assert tunnel.terminated
+    assert [name for name, _ in uploads] == ["download_adapter.sh"]
+    script_text = uploads[0][1].decode()
+    assert token not in script_text
+    assert "--include 'pretrained_model/*'" in script_text
+
+    dl_calls = [(cmd, kw) for cmd, kw in ssh_calls if "download_adapter.sh" in cmd]
+    assert len(dl_calls) == 1
+    assert token not in dl_calls[0][0]
+    assert dl_calls[0][1]["stdin"] == f"{token}\n".encode()
+
+    expected_dir = "/workspace/adapters/Mario12355__nexarm_lora_chess_v2/pretrained_model"
+    launch_cmds = [cmd for cmd, _ in ssh_calls if "tmux new-session -d -s f3a" in cmd]
+    assert len(launch_cmds) == 1
+    assert f"--adapter {expected_dir}" in launch_cmds[0]
+
+
+def test_up_adapter_repo_fresh_instance_runs_setup_before_download(monkeypatch):
+    deployment = object.__new__(deploy.Deployment)
+    deployment.host, deployment.port, deployment.key = "ssh.example.test", 22, Path("test-key")
+    monkeypatch.setenv("HF_TOKEN", "hf_fresh_token")
+
+    events = []
+    monkeypatch.setattr(
+        deployment,
+        "connect",
+        lambda max_price, **kw: {
+            "id": 10,
+            "gpu_name": "RTX 5090",
+            "geolocation": "EU",
+            "dph_total": 0.5,
+            "actual_status": "running",
+        },
+    )
+    monkeypatch.setattr(deployment, "remote_file_exists", lambda path: False)
+    monkeypatch.setattr(deployment, "setup", lambda env="": events.append(f"setup:{env}"))
+    monkeypatch.setattr(deployment, "upload", lambda name, content=None: events.append(f"upload:{name}"))
+
+    def ssh(command, **kwargs):
+        if "download_adapter.sh" in command:
+            events.append("download_adapter")
+        elif "tmux new-session -d -s f3a" in command:
+            events.append(f"start:{command}")
+        return 1 if command == "tmux has-session -t train" else 0
+
+    monkeypatch.setattr(deployment, "ssh", ssh)
+    _mock_tunnel_and_health(monkeypatch)
+
+    deployment.up(1.0, 8000, False, None, None, adapter_repo="Mario12355/nexarm_lora_chess_v2")
+
+    assert events[:3] == ["setup:START_SERVER=0", "upload:download_adapter.sh", "download_adapter"]
+    assert events[3].startswith("start:")
+    assert "--adapter /workspace/adapters/Mario12355__nexarm_lora_chess_v2/pretrained_model" in events[3]
+
+
+def test_up_rejects_conflicting_adapter_options(monkeypatch, tmp_path):
+    adapter = tmp_path / "pretrained_model"
+    adapter.mkdir()
+    (adapter / "adapter_config.json").write_text("{}")
+
+    deployment = object.__new__(deploy.Deployment)
+    monkeypatch.setattr(deployment, "connect", lambda *a, **kw: pytest.fail("must validate before connect"))
+
+    with pytest.raises(SystemExit):
+        deployment.up(1.0, 8000, False, adapter, None, adapter_remote="/workspace/adapters/pretrained_model")
+    with pytest.raises(SystemExit):
+        deployment.up(
+            1.0,
+            8000,
+            False,
+            None,
+            None,
+            adapter_remote="/workspace/adapters/pretrained_model",
+            adapter_repo="owner/repo",
+        )
+    with pytest.raises(SystemExit):
+        deployment.up(
+            1.0,
+            8000,
+            False,
+            None,
+            None,
+            adapter_remote="/workspace/adapters/pretrained_model",
+            adapter_subdir="pretrained_model",
+        )
+    with pytest.raises(SystemExit):
+        deployment.up(
+            1.0,
+            8000,
+            False,
+            None,
+            None,
+            step=1000,
+            adapter_remote="/workspace/adapters/pretrained_model",
+        )
