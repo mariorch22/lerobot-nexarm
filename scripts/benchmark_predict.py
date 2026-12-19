@@ -88,21 +88,25 @@ def run_benchmark(
     timeout: float,
     keep_alive: bool,
     reduce_payload: bool,
-    resize: bool,
+    resize: bool | None,
     history: int | None,
     auth_token: str | None = None,
 ) -> dict:
     base_url = url.rstrip("/")
     token = (auth_token or "").strip() or None
     headers = {"Content-Type": "application/json", **cloud_client._auth_headers(token)}
-    health = cloud_client.probe_health(base_url, min(timeout, 10.0), auth_token=token)
-    eff_history, _, _ = cloud_client.resolve_policy_settings(
+    health_timeout = max(timeout, 180.0) if base_url.startswith("https://") else min(timeout, 10.0)
+    health = cloud_client.probe_health(base_url, health_timeout, auth_token=token)
+    eff_history, _, eff_resize = cloud_client.resolve_policy_settings(
         health, history=history, plan_steps=None, resize_images=resize
     )
     image_indices = cloud_client.resolve_image_indices(health, eff_history)
+    effective_indices = (
+        image_indices if (reduce_payload and image_indices is not None) else list(range(eff_history))
+    )
     frames = _build_frames(
         history=eff_history,
-        resize=resize,
+        resize=eff_resize,
         reduce_payload=reduce_payload,
         image_indices=image_indices,
     )
@@ -140,9 +144,9 @@ def run_benchmark(
         "url": cloud_client.sanitize_url(base_url),
         "keep_alive": keep_alive,
         "reduce_payload": reduce_payload,
-        "resize": resize,
+        "resize": eff_resize,
         "history": eff_history,
-        "image_indices": image_indices if reduce_payload else list(range(eff_history)),
+        "image_indices": effective_indices,
         "requests": requests,
         "warmup": warmup,
         "payload_bytes": payload_bytes,
@@ -171,7 +175,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--history", type=int, default=None)
     parser.add_argument("--no-keep-alive", action="store_true", default=False)
     parser.add_argument("--reduce-payload", action="store_true", default=False)
-    parser.add_argument("--no-resize", action="store_true", default=False)
+    parser.add_argument(
+        "--no-resize",
+        dest="resize",
+        action="store_false",
+        default=None,
+        help="send native resolution without 256x256 squashing (default: auto from /health)",
+    )
+    parser.add_argument(
+        "--resize",
+        dest="resize",
+        action="store_true",
+        default=None,
+        help="force 256x256 squashing regardless of server policy_type",
+    )
     parser.add_argument("--auth-token", default=None, help="Bearer token (default: NEXARM_API_TOKEN)")
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args(argv)
@@ -190,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         timeout=args.timeout,
         keep_alive=not args.no_keep_alive,
         reduce_payload=args.reduce_payload,
-        resize=not args.no_resize,
+        resize=args.resize,
         history=args.history,
         auth_token=token,
     )

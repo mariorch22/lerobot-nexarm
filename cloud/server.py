@@ -302,7 +302,11 @@ class Flux3Model:
         if label:
             effective_label = label
         elif adapter is not None:
-            effective_label = Path(adapter).name
+            adapter_path = Path(adapter)
+            if adapter_path.name == "pretrained_model" and adapter_path.parent.name:
+                effective_label = adapter_path.parent.name
+            else:
+                effective_label = adapter_path.name
         else:
             effective_label = None
         self.name = f"{gpu_name} ({effective_label})" if effective_label else gpu_name

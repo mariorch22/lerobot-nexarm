@@ -1075,3 +1075,13 @@ def test_flux3_merge_lora_opt_in_and_health_flag(server, monkeypatch, tmp_path):
     assert base_only.merged_lora is False
     assert isinstance(base_only.policy, FakeBasePolicy)
     assert "merge_and_unload" not in calls
+
+    # Adapter stored in .../pretrained_model uses parent directory name as label.
+    nested_adapter = tmp_path / "queenskiss_clean108_step8500" / "pretrained_model"
+    nested_adapter.mkdir(parents=True)
+    nested = server.Flux3Model(
+        adapter=nested_adapter,
+        policy_dir=policy_dir,
+        encoders_dir=encoders_dir,
+    )
+    assert nested.name == "FakeL20 (queenskiss_clean108_step8500)"

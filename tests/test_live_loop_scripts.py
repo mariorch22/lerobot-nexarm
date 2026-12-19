@@ -171,4 +171,62 @@ def test_serve_f3a_slurm_configuration_and_preflight():
     assert "pretrained_model" in text
     assert "--policy-dir" in text
     assert "--encoders-dir" in text
-    assert "ssh -N -L 8000:127.0.0.1:8000" in text
+    assert "scp -r" in text
+    assert "ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180" in text
+
+
+def test_benchmark_predict_autodetects_resize_handles_missing_indices_and_https_timeout(monkeypatch):
+    bench = _load_script("benchmark_predict")
+    seen_probe_timeouts: list[float] = []
+    seen_resize: list[bool] = []
+
+    def fake_probe(url, timeout, *, auth_token=None):
+        seen_probe_timeouts.append(timeout)
+        return {
+            "status": "ready",
+            "policy_type": "pi05",
+            "n_obs_steps": 3,
+            "n_action_steps": 20,
+        }
+
+    class FakeHTTP:
+        def __init__(self, url, timeout):
+            pass
+
+        def post_json(self, path, body, headers):
+            return {"commands": [[0.0] * 6] * 20, "seconds": 0.01}
+
+        def close(self):
+            pass
+
+    real_build_frames = bench._build_frames
+
+    def spy_build_frames(*, history, resize, reduce_payload, image_indices, seed=0):
+        seen_resize.append(resize)
+        return real_build_frames(
+            history=history,
+            resize=resize,
+            reduce_payload=reduce_payload,
+            image_indices=image_indices,
+            seed=seed,
+        )
+
+    monkeypatch.setattr(bench.cloud_client, "probe_health", fake_probe)
+    monkeypatch.setattr(bench.cloud_client, "PersistentHTTPClient", FakeHTTP)
+    monkeypatch.setattr(bench, "_build_frames", spy_build_frames)
+
+    summary = bench.run_benchmark(
+        url="https://demo.modal.run",
+        requests=1,
+        warmup=0,
+        task="t",
+        timeout=30.0,
+        keep_alive=True,
+        reduce_payload=True,
+        resize=None,
+        history=None,
+    )
+    assert seen_probe_timeouts == [180.0]
+    assert seen_resize == [False]  # pi05 autodetect
+    assert summary["resize"] is False
+    assert summary["image_indices"] == [0, 1, 2]  # never null when server omits image_indices

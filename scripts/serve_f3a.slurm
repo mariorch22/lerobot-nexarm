@@ -12,20 +12,22 @@
 #
 # TODO (Uni-Server check): copy partition / account / module loads from ~/serve_pi05.slurm if needed.
 #
-# Offline mirror download (run once on login node with internet access):
+# Offline weights (huggingface.co is blocked on the Uni-Cluster): download locally and copy with scp/pscp:
 #   hf download black-forest-labs/flux-3-action-so101 \
 #       --revision e2584b2698e3b88368854976e354af87ec9893c6 \
-#       --local-dir /data/raachmario/models/flux-3-action-so101
+#       --local-dir ./models/flux-3-action-so101
 #   hf download black-forest-labs/flux-3-action-base \
 #       --revision 62878e2925e59b7a89ec14463ce89932624c490d \
-#       --local-dir /data/raachmario/models/flux-3-action-base
+#       --local-dir ./models/flux-3-action-base
 #   hf download Mario12355/nexarm_lora_queenskiss_clean108_bs8_v1 \
 #       --revision baseline-clean108-split-step8500 \
 #       --include "pretrained_model/*" \
-#       --local-dir /data/raachmario/adapters/queenskiss_clean108_step8500
+#       --local-dir ./adapters/queenskiss_clean108_step8500
+#   scp -r ./models ./adapters raachmario@10.14.17.180:/data/raachmario/
 #
-# SSH tunnel from Windows laptop (replace <USER> and <NODE> with assigned compute node):
-#   ssh -N -L 8000:127.0.0.1:8000 -J <USER>@10.14.17.180 <USER>@<NODE>
+# SSH tunnel from Windows laptop (direct if serving on 10.14.17.180, like ~/serve_pi05.slurm):
+#   ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180
+#   (If routed to a separate compute node, add: -J raachmario@10.14.17.180 raachmario@<NODE>)
 #
 # Submit with optional overrides:
 #   sbatch scripts/serve_f3a.slurm
