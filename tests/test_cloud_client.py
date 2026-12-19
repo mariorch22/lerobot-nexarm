@@ -362,3 +362,293 @@ def test_client_against_the_mock_server():
     fast(robot, predict, execute=True).run()
     assert statuses == [200, 200, 200]  # also the eight-frame request with real commands is accepted
     assert robot.sent == [[0.0, 0.0, 0.0, 0.0, 0.0, 50.0]] * 64  # the mock repeats the state
+
+
+def test_encode_image_no_resize_preserves_native_aspect_and_rgb():
+    green = np.zeros((480, 640, 3), dtype=np.uint8)
+    green[..., 1] = 255
+    jpeg = np.frombuffer(base64.b64decode(client.encode_image(green, resize=False)), dtype=np.uint8)
+    decoded = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)[..., ::-1]
+    assert decoded.shape == (480, 640, 3)
+    assert decoded[..., 1].mean() > 240 and decoded[..., 0].mean() < 15
+
+
+def test_client_custom_history_and_plan_steps():
+    robot, calls = Robot(), []
+
+    def predict_n(n):
+        def _fn(task, frames):
+            calls.append(frames)
+            assert len(frames) == 1
+            decoded = cv2.imdecode(
+                np.frombuffer(base64.b64decode(frames[0]["image_scene"]), dtype=np.uint8), cv2.IMREAD_COLOR
+            )
+            assert decoded.shape == (480, 640, 3)
+            return {"commands": [list(frames[-1]["state"])] * n, "seconds": 0.0}
+
+        return _fn
+
+    stop = fast(robot, predict_n(20), execute=True, history=1, plan_steps=20, resize_images=False).run(
+        max_plans=2
+    )
+    assert stop == "plan limit reached"
+    assert len(calls) == 2 and len(robot.sent) == 40
+
+    bad = fast(robot, predict_n(32), history=1, plan_steps=20, resize_images=False).run(max_plans=1)
+    assert bad == "invalid server plan: expected 20 commands"
+
+
+def test_resolve_policy_settings_auto_negotiates_and_respects_overrides():
+    pi05_health = {"status": "ready", "policy_type": "pi05", "n_obs_steps": 1, "n_action_steps": 20}
+    assert client.resolve_policy_settings(pi05_health, history=None, plan_steps=None, resize_images=None) == (
+        1,
+        20,
+        False,
+    )
+
+    flux_health = {"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32}
+    assert client.resolve_policy_settings(flux_health, history=None, plan_steps=None, resize_images=None) == (
+        8,
+        32,
+        True,
+    )
+
+    assert client.resolve_policy_settings(None, history=None, plan_steps=None, resize_images=None) == (
+        8,
+        32,
+        True,
+    )
+    assert client.resolve_policy_settings(pi05_health, history=4, plan_steps=16, resize_images=True) == (
+        4,
+        16,
+        True,
+    )
+
+
+def test_http_predict_and_require_ready_send_bearer_token(monkeypatch):
+    import io
+
+    seen = []
+
+    class FakeResponse:
+        def __init__(self, payload: dict):
+            self._buf = io.BytesIO(json.dumps(payload).encode())
+
+        def read(self, *args):
+            return self._buf.read(*args)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        seen.append((req.full_url, dict(req.header_items())))
+        if req.full_url.endswith("/health"):
+            return FakeResponse({"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32})
+        return FakeResponse({"commands": [[0.0] * 6] * 32, "seconds": 0.1})
+
+    monkeypatch.setattr(client.urllib.request, "urlopen", fake_urlopen)
+    health = client.require_ready("https://demo.modal.run", 10.0, auth_token="secret123")
+    assert health["status"] == "ready"
+    predict = client.http_predict("https://demo.modal.run", 10.0, auth_token="secret123")
+    out = predict("move block", [{"image_scene": "a", "image_wrist": "b", "state": [0.0] * 6}])
+    assert len(out["commands"]) == 32
+    assert seen[0][1].get("Authorization") == "Bearer secret123"
+    assert seen[1][1].get("Authorization") == "Bearer secret123"
+
+
+def test_cli_auto_negotiates_from_health_and_uses_env_auth_token(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_probe(url, timeout, *, auth_token=None):
+        captured["probe"] = (url, timeout, auth_token)
+        return {"status": "ready", "model": "pi05 (L20)", "policy_type": "pi05", "n_obs_steps": 1, "n_action_steps": 20}
+
+    def fake_http_predict(url, timeout, *, auth_token=None):
+        captured["predict"] = (url, timeout, auth_token)
+
+        def _fn(task, frames):
+            captured["frames_len"] = len(frames)
+            return {"commands": [list(frames[-1]["state"])] * 20, "seconds": 0.0}
+
+        return _fn
+
+    monkeypatch.setenv("NEXARM_API_TOKEN", "env-token-42")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "client.py",
+            "--url",
+            "https://demo.modal.run",
+            "--task",
+            "pick up pawn",
+            "--fake-robot",
+            "--max-plans",
+            "1",
+            "--log",
+            str(tmp_path / "client.jsonl"),
+        ],
+    )
+    monkeypatch.setattr(client, "probe_health", fake_probe)
+    monkeypatch.setattr(client, "http_predict", fake_http_predict)
+    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+    client.main()
+
+    assert captured["probe"] == ("https://demo.modal.run", 180.0, "env-token-42")
+    assert captured["predict"] == ("https://demo.modal.run", 30.0, "env-token-42")
+    assert captured["frames_len"] == 1
+    entry = json.loads((tmp_path / "client.jsonl").read_text().splitlines()[0])
+    assert entry["n_frames"] == 1 and len(entry["first"]) == 6
+
+
+def test_prefetch_overlaps_inference_skips_stale_steps_and_avoids_backward_jump(tmp_path):
+    robot, calls = Robot(), []
+    log = tmp_path / "prefetch.jsonl"
+
+    def smooth_predict(task, frames):
+        calls.append(frames)
+        time.sleep(0.06)
+        base = float(frames[-1]["state"][0])
+        return {
+            "commands": [[base + 0.5 * (i + 1), 0.0, 0.0, 0.0, 0.0, 50.0] for i in range(15)],
+            "seconds": 0.06,
+        }
+
+    runner = client.Client(
+        robot,
+        smooth_predict,
+        "pick up pawn",
+        execute=True,
+        fps=60.0,
+        log_path=log,
+        history=1,
+        plan_steps=15,
+        resize_images=False,
+        prefetch_steps=7,
+    )
+    assert runner.run(max_plans=3) == "plan limit reached"
+    assert len(calls) == 3  # no extra speculative call after max_plans
+    assert len(robot.sent) == 15 + 8 + 8
+
+    # Smooth monotonic trajectory with zero backward jump across chunk seams
+    pan = [cmd[0] for cmd in robot.sent]
+    assert all(b > a for a, b in zip(pan[:-1], pan[1:], strict=True)), pan
+
+    entries = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [e["skipped_steps"] for e in entries] == [0, 7, 7]
+    assert entries[1]["wait_s"] < 0.04 and entries[2]["wait_s"] < 0.04
+
+
+def test_prefetch_validation_and_jump_guard_still_blocks_bad_sliced_plan():
+    robot = Robot()
+    with pytest.raises(ValueError, match="prefetch_steps"):
+        client.Client(robot, plan_towards(0), "x", plan_steps=15, prefetch_steps=15)
+    with pytest.raises(ValueError, match="prefetch_steps"):
+        client.Client(robot, plan_towards(0), "x", plan_steps=15, prefetch_steps=-1)
+
+    call_n = 0
+
+    def bad_second_plan(task, frames):
+        nonlocal call_n
+        call_n += 1
+        if call_n == 1:
+            return {"commands": [[0.0, 0.0, 0.0, 0.0, 0.0, 50.0] for _ in range(15)]}
+        # Command index 7 (after skip=7) jumps 40 degrees -> must be rejected by jump guard!
+        cmds = [[0.0, 0.0, 0.0, 0.0, 0.0, 50.0] for _ in range(15)]
+        cmds[7][0] = 40.0
+        return {"commands": cmds}
+
+    reason = client.Client(
+        robot,
+        bad_second_plan,
+        "x",
+        execute=True,
+        fps=2000.0,
+        arm_jump=15.0,
+        history=1,
+        plan_steps=15,
+        prefetch_steps=7,
+    ).run(max_plans=3)
+    assert reason.startswith("jump guard rejected plan 2: shoulder_pan")
+    assert len(robot.sent) == 15
+
+
+def test_wait_stable_state_discards_stale_first_read():
+    reads = 0
+
+    class FlakyStartupRobot:
+        def get_observation(self):
+            nonlocal reads
+            reads += 1
+            pan = -56.7 if reads == 1 else -15.0
+            return dict(zip(client.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+
+    client.wait_stable_state(FlakyStartupRobot(), arm_jump=15.0, gripper_jump=30.0, delay_s=0.0)
+    assert reads == 3
+
+
+def test_blend_commands_ramps_smoothly_from_tail_to_new_plan():
+    tail = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]] * 4
+    cmds = [[10.0, -5.0, 0.0, 0.0, 0.0, 100.0] for _ in range(6)]
+    out = client.blend_commands(tail, cmds)
+    assert [c[0] for c in out] == pytest.approx([2.0, 4.0, 6.0, 8.0, 10.0, 10.0])
+    assert [c[1] for c in out] == pytest.approx([-1.0, -2.0, -3.0, -4.0, -5.0, -5.0])
+    assert [c[5] for c in out] == pytest.approx([20.0, 40.0, 60.0, 80.0, 100.0, 100.0])
+
+
+def test_prefetch_with_blend_steps_prevents_seam_jump_and_preserves_steady_state():
+    def lagged_predict_factory():
+        call_n = 0
+
+        def _predict(task, frames):
+            nonlocal call_n
+            call_n += 1
+            base = float(frames[-1]["state"][0])
+            # Plan 1 accelerates rapidly (+3 deg/tick); Plan 2+ sees no velocity from 1 static
+            # frame and holds/slowly drifts near `base`, causing a -18 deg jump at skip=6.
+            step_delta = 3.0 if call_n == 1 else 0.0
+            return {
+                "commands": [[base + step_delta * (i + 1), 0.0, 0.0, 0.0, 0.0, 50.0] for i in range(24)],
+                "seconds": 0.0,
+            }
+
+        return _predict
+
+    # Without blend_steps, fast motion across skip=6 creates a -18 deg jump at seam -> rejected!
+    rejected = client.Client(
+        Robot(),
+        lagged_predict_factory(),
+        "fast",
+        execute=True,
+        fps=2000.0,
+        arm_jump=15.0,
+        history=1,
+        plan_steps=24,
+        resize_images=False,
+        prefetch_steps=6,
+        blend_steps=0,
+    ).run(max_plans=2)
+    assert rejected.startswith("jump guard rejected plan 2:")
+
+    # With blend_steps=4, the 4 overlapping tail ticks ramp smoothly into the new chunk!
+    robot = Robot()
+    reason = client.Client(
+        robot,
+        lagged_predict_factory(),
+        "fast",
+        execute=True,
+        fps=2000.0,
+        arm_jump=15.0,
+        history=1,
+        plan_steps=24,
+        resize_images=False,
+        prefetch_steps=6,
+        blend_steps=4,
+    ).run(max_plans=3)
+    assert reason == "plan limit reached"
+    assert len(robot.sent) == 20 + 14 + 18
+    pan = [cmd[0] for cmd in robot.sent]
+    assert max(abs(b - a) for a, b in zip(pan[:-1], pan[1:], strict=True)) <= 15.0

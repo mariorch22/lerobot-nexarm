@@ -2,10 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["fastapi", "uvicorn", "pillow", "numpy"]
 # ///
-"""FLUX 3 Action inference server for the NexArm. Runs on the GPU instance.
+"""FLUX 3 Action & Pi0.5 inference server for the NexArm. Runs on the GPU instance.
 
-    python server.py            real model, needs the LeRobot environment from setup_remote.sh
-    uv run server.py --mock     no model: returns the measured state 32 times (local client tests)
+    python server.py                      FLUX 3 Action (needs setup_remote.sh layout)
+    python server.py --pi05 CKPT_DIR      Pi0.5 checkpoint (full, expert-only, or LoRA)
+    uv run server.py --mock               no model: returns the measured state N times
 
 The server only listens on 127.0.0.1:8000 and is reached through an SSH tunnel.
 It keeps no state between requests: every plan resets the policy and both processors.
@@ -13,13 +14,15 @@ It keeps no state between requests: every plan resets the policy and both proces
 
 import argparse
 import base64
+import hmac
 import io
+import os
 import threading
 import time
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from PIL import Image
 from pydantic import BaseModel, Field
 
@@ -64,7 +67,11 @@ def pad_frames(frames: list[Frame], n: int) -> list[Frame]:
 
 class MockModel:
     name = "mock"
-    n_action_steps = 32
+    policy_type = "mock"
+    n_obs_steps = 1
+
+    def __init__(self, n_action_steps: int = 32):
+        self.n_action_steps = n_action_steps
 
     def predict(self, request: PredictRequest) -> list[list[float]]:
         return [list(request.frames[-1].state)] * self.n_action_steps
@@ -96,17 +103,27 @@ class SweepModel(MockModel):
 class Flux3Model:
     """The SO-101 checkpoint with its saved processors, loaded as in the LeRobot F3A docs."""
 
-    def __init__(self, adapter: Path | None = None, text_encoder_on_cpu: bool = False):
+    def __init__(
+        self,
+        adapter: Path | None = None,
+        text_encoder_on_cpu: bool = False,
+        *,
+        policy_dir: Path | None = None,
+        encoders_dir: Path | None = None,
+        label: str | None = None,
+    ):
         import torch
         from lerobot.policies.factory import make_pre_post_processors
         from lerobot.policies.flux3 import Flux3Config, Flux3Policy
 
+        p_dir = Path(policy_dir) if policy_dir is not None else POLICY_DIR
+        e_dir = Path(encoders_dir) if encoders_dir is not None else ENCODERS_DIR
         self.torch = torch
-        config = Flux3Config.from_pretrained(str(POLICY_DIR))
+        config = Flux3Config.from_pretrained(str(p_dir))
         config.device = "cuda"
-        config.video_vae_id = str(ENCODERS_DIR / "video_vae.safetensors")
-        config.text_encoder_id = str(ENCODERS_DIR / "text_encoder")
-        self.policy = Flux3Policy.from_pretrained(str(POLICY_DIR), config=config).eval()
+        config.video_vae_id = str(e_dir / "video_vae.safetensors")
+        config.text_encoder_id = str(e_dir / "text_encoder")
+        self.policy = Flux3Policy.from_pretrained(str(p_dir), config=config).eval()
         if adapter is not None:  # optional LoRA adapter trained on our own data
             from peft import PeftModel
 
@@ -114,13 +131,15 @@ class Flux3Model:
         # An adapter directory carries its own saved processors; otherwise use the base ones.
         self.preprocessor, self.postprocessor = make_pre_post_processors(
             config,
-            pretrained_path=str(adapter or POLICY_DIR),
+            pretrained_path=str(adapter or p_dir),
             preprocessor_overrides={"device_processor": {"device": "cuda"}},
             postprocessor_overrides={"device_processor": {"device": "cpu"}},
         )
         if text_encoder_on_cpu:  # saves about 8 GiB of VRAM
             self.policy.frozen.text_encoder.cpu()
-        self.name = torch.cuda.get_device_name(0)
+        gpu_name = torch.cuda.get_device_name(0)
+        self.name = f"{gpu_name} ({label})" if label else gpu_name
+        self.policy_type = "flux3"
         self.n_obs_steps = config.n_obs_steps
         self.n_action_steps = config.n_action_steps
 
@@ -149,10 +168,80 @@ class Flux3Model:
         return commands[0, : self.n_action_steps].float().cpu().tolist()
 
 
-def create_app(load_model) -> FastAPI:
+class Pi05Model:
+    """PI0.5 checkpoint (full/expert-only or PEFT LoRA) with its saved processors."""
+
+    policy_type = "pi05"
+
+    def __init__(
+        self,
+        checkpoint: Path,
+        n_action_steps: int | None = None,
+        base_model: Path | None = None,
+    ):
+        import torch
+        from lerobot.policies.factory import make_pre_post_processors
+        from lerobot.policies.pi05 import PI05Config, PI05Policy
+
+        self.torch = torch
+        checkpoint = Path(checkpoint)
+        config = PI05Config.from_pretrained(str(checkpoint))
+        config.device = "cuda"
+        if (checkpoint / "adapter_config.json").is_file():
+            from peft import PeftModel
+
+            base_path = str(base_model) if base_model is not None else str(config.pretrained_path)
+            base_policy = PI05Policy.from_pretrained(base_path, config=config).eval()
+            self.policy = PeftModel.from_pretrained(base_policy, str(checkpoint)).eval()
+        else:
+            self.policy = PI05Policy.from_pretrained(str(checkpoint), config=config).eval()
+
+        self.preprocessor, self.postprocessor = make_pre_post_processors(
+            config,
+            pretrained_path=str(checkpoint),
+            preprocessor_overrides={"device_processor": {"device": "cuda"}},
+            postprocessor_overrides={"device_processor": {"device": "cpu"}},
+        )
+        self.name = f"pi05 ({torch.cuda.get_device_name(0)})"
+        self.n_obs_steps = config.n_obs_steps
+        steps = n_action_steps if n_action_steps is not None else min(32, config.n_action_steps)
+        if not 1 <= steps <= config.chunk_size:
+            raise ValueError(f"n_action_steps must be in 1..{config.chunk_size}, got {steps}")
+        self.n_action_steps = steps
+
+    def predict(self, request: PredictRequest) -> list[list[float]]:
+        torch = self.torch
+        frame = request.frames[-1]
+        # Unbatched single tick; PI05's preprocessor starts with to_batch_processor.
+        batch = {
+            "observation.state": torch.tensor(frame.state, dtype=torch.float32),
+            "observation.images.scene": torch.from_numpy(decode_image(frame.image_scene)),
+            "observation.images.wrist": torch.from_numpy(decode_image(frame.image_wrist)),
+            "task": request.task,
+        }
+        self.policy.reset()
+        self.preprocessor.reset()
+        self.postprocessor.reset()
+        with torch.inference_mode():
+            chunk = self.policy.predict_action_chunk(self.preprocessor(batch))  # (1, chunk_size, 6)
+            commands = self.postprocessor(chunk)
+        return commands[0, : self.n_action_steps].float().cpu().tolist()
+
+
+def _verify_bearer_token(authorization: str | None, expected_token: str) -> None:
+    """Validate an ``Authorization: Bearer <token>`` header in constant time."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+    provided = authorization[len("Bearer ") :].strip()
+    if not hmac.compare_digest(provided, expected_token):
+        raise HTTPException(status_code=401, detail="invalid or missing bearer token")
+
+
+def create_app(load_model, *, eager: bool = False, api_token: str | None = None) -> FastAPI:
     app = FastAPI(title="NexArm F3A inference")
     state = {"status": "loading", "model": None, "error": None}
     lock = threading.Lock()  # one GPU, one robot: one prediction at a time
+    token = (api_token or "").strip() or None
 
     def load():
         try:
@@ -162,16 +251,31 @@ def create_app(load_model) -> FastAPI:
             state["status"], state["error"] = "error", f"{type(exc).__name__}: {exc}"
             raise
 
-    # Load in the background so /health answers while the weights are loading (about 80 s).
-    threading.Thread(target=load, daemon=True).start()
+    if eager:
+        load()
+    else:
+        # Load in the background so /health answers while the weights are loading (about 80 s).
+        threading.Thread(target=load, daemon=True).start()
 
     @app.get("/health")
     def health():
         model = state["model"]
-        return {"status": state["status"], "model": model.name if model else None, "error": state["error"]}
+        return {
+            "status": state["status"],
+            "model": model.name if model else None,
+            "error": state["error"],
+            "policy_type": getattr(model, "policy_type", None) if model else None,
+            "n_obs_steps": getattr(model, "n_obs_steps", None) if model else None,
+            "n_action_steps": getattr(model, "n_action_steps", None) if model else None,
+        }
 
     @app.post("/predict")
-    def predict(request: PredictRequest) -> PredictResponse:
+    def predict(
+        request: PredictRequest,
+        authorization: str | None = Header(default=None),
+    ) -> PredictResponse:
+        if token is not None:
+            _verify_bearer_token(authorization, token)
         if state["status"] != "ready":
             raise HTTPException(503, f"model is {state['status']}")
         start = time.perf_counter()
@@ -190,18 +294,45 @@ def main():
     )
     parser.add_argument("--adapter", type=Path, help="LoRA adapter directory (optional)")
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
+    parser.add_argument(
+        "--pi05", type=Path, help="PI0.5 pretrained_model directory (serves Pi0.5 instead of FLUX 3 Action)"
+    )
+    parser.add_argument(
+        "--base-model",
+        type=Path,
+        help="with --pi05 LoRA adapter: optional base pi05_base directory override",
+    )
+    parser.add_argument(
+        "--n-action-steps",
+        type=int,
+        default=None,
+        help="commands returned per /predict call (default 32)",
+    )
+    parser.add_argument(
+        "--api-token",
+        default=None,
+        help="optional Bearer token required on /predict (default: NEXARM_API_TOKEN env var)",
+    )
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     import uvicorn
 
     if args.mock or args.mock_sweep:
-        load_model = SweepModel if args.mock_sweep else MockModel
+        steps = args.n_action_steps if args.n_action_steps is not None else 32
+        cls = SweepModel if args.mock_sweep else MockModel
+        load_model = lambda: cls(steps)
+    elif args.pi05 is not None:
+
+        def load_model():
+            return Pi05Model(args.pi05, args.n_action_steps, args.base_model)
+
     else:
 
         def load_model():
             return Flux3Model(args.adapter, args.text_encoder_on_cpu)
 
-    uvicorn.run(create_app(load_model), host="127.0.0.1", port=args.port)
+    api_token = args.api_token if args.api_token is not None else os.environ.get("NEXARM_API_TOKEN")
+    uvicorn.run(create_app(load_model, api_token=api_token), host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

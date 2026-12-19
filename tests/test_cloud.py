@@ -835,3 +835,21 @@ def test_up_rejects_conflicting_adapter_options(monkeypatch, tmp_path):
             step=1000,
             adapter_remote="/workspace/adapters/pretrained_model",
         )
+
+
+def test_server_eager_mode_and_bearer_auth(server):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    api = TestClient(server.create_app(server.MockModel, eager=True, api_token="topsecret"))
+    health = api.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ready"
+
+    state = [1.0, 2.0, 3.0, 4.0, 5.0, 50.0]
+    payload = {"task": "x", "frames": [{"image_scene": jpeg((0, 0, 0)), "image_wrist": jpeg((0, 0, 0)), "state": state}]}
+    assert api.post("/predict", json=payload).status_code == 401
+    assert api.post("/predict", json=payload, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    ok = api.post("/predict", json=payload, headers={"Authorization": "Bearer topsecret"})
+    assert ok.status_code == 200
+    assert ok.json()["commands"] == [state] * 32

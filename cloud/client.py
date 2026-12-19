@@ -16,8 +16,10 @@ planning, no command is sent and the arm holds its position.
 import argparse
 import base64
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
+import os
 import time
 import urllib.request
 from pathlib import Path
@@ -52,10 +54,10 @@ def resize_for_flux3(rgb: np.ndarray, size: tuple[int, int] = IMAGE_HW) -> np.nd
     return resized[0].permute(1, 2, 0).mul_(255.0).round_().clamp_(0, 255).to(torch.uint8).numpy()
 
 
-def encode_image(rgb: np.ndarray, quality: int = 90) -> str:
-    """Downscale to 256x256 with the exact FLUX3 resize and encode as base64 JPEG."""
-    small = resize_for_flux3(rgb, IMAGE_HW)
-    ok, jpeg = cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])  # OpenCV wants BGR
+def encode_image(rgb: np.ndarray, quality: int = 90, *, resize: bool = True) -> str:
+    """Encode RGB image as base64 JPEG, optionally downscaling to 256x256 for FLUX 3 Action."""
+    img = resize_for_flux3(rgb, IMAGE_HW) if resize else np.ascontiguousarray(rgb)
+    ok, jpeg = cv2.imencode(".jpg", img[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])  # OpenCV wants BGR
     if not ok:
         raise ValueError("JPEG encoding failed")
     return base64.b64encode(jpeg.tobytes()).decode()
@@ -87,10 +89,10 @@ def jump(state: list[float], command: list[float], arm_limit: float, gripper_lim
     return None
 
 
-def plan_commands(answer: dict) -> list[list[float]]:
+def plan_commands(answer: dict, expected_steps: int = PLAN_STEPS) -> list[list[float]]:
     commands = answer.get("commands") if isinstance(answer, dict) else None
-    if not isinstance(commands, list) or len(commands) != PLAN_STEPS:
-        raise ValueError(f"expected {PLAN_STEPS} commands")
+    if not isinstance(commands, list) or len(commands) != expected_steps:
+        raise ValueError(f"expected {expected_steps} commands")
     for step, command in enumerate(commands, start=1):
         if not isinstance(command, list) or len(command) != len(KEYS):
             raise ValueError(f"command {step} must contain {len(KEYS)} joint values")
@@ -99,19 +101,86 @@ def plan_commands(answer: dict) -> list[list[float]]:
     return commands
 
 
-def require_ready(url: str, timeout: float) -> None:
-    with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
+def blend_commands(tail: list[list[float]], commands: list[list[float]]) -> list[list[float]]:
+    """Smoothly ramp across ``len(tail)`` overlapping steps from ``tail`` into ``commands``."""
+    k = min(len(tail), len(commands))
+    if k <= 0:
+        return commands
+    blended = [list(cmd) for cmd in commands]
+    for i in range(k):
+        alpha = (i + 1) / (k + 1)
+        blended[i] = [
+            (1.0 - alpha) * old + alpha * new
+            for old, new in zip(tail[i], commands[i], strict=True)
+        ]
+    return blended
+
+
+def _auth_headers(auth_token: str | None) -> dict[str, str]:
+    token = (auth_token or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def require_ready(url: str, timeout: float, *, auth_token: str | None = None) -> dict:
+    request = urllib.request.Request(f"{url}/health", headers=_auth_headers(auth_token))
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         health = json.load(response)
     if not isinstance(health, dict) or health.get("status") != "ready":
         raise ValueError(f"{url}/health did not report ready")
+    return health
 
 
-def http_predict(url: str, timeout: float):
+def probe_health(url: str, timeout: float, *, auth_token: str | None = None) -> dict | None:
+    """Query ``GET /health`` without failing if the server is offline or still loading."""
+    try:
+        return require_ready(url, timeout, auth_token=auth_token)
+    except (OSError, ValueError):
+        return None
+
+
+def resolve_policy_settings(
+    health: dict | None,
+    *,
+    history: int | None,
+    plan_steps: int | None,
+    resize_images: bool | None,
+) -> tuple[int, int, bool]:
+    """Negotiate ``(history, plan_steps, resize_images)`` from ``/health`` unless explicitly set."""
+    if history is not None:
+        eff_history = history
+    elif isinstance(health, dict) and type(health.get("n_obs_steps")) is int and health["n_obs_steps"] >= 1:
+        eff_history = health["n_obs_steps"]
+    else:
+        eff_history = HISTORY
+
+    if plan_steps is not None:
+        eff_plan_steps = plan_steps
+    elif (
+        isinstance(health, dict)
+        and type(health.get("n_action_steps")) is int
+        and health["n_action_steps"] >= 1
+    ):
+        eff_plan_steps = health["n_action_steps"]
+    else:
+        eff_plan_steps = PLAN_STEPS
+
+    if resize_images is not None:
+        eff_resize = resize_images
+    elif isinstance(health, dict) and health.get("policy_type"):
+        eff_resize = health.get("policy_type") != "pi05"
+    else:
+        eff_resize = True
+
+    return eff_history, eff_plan_steps, eff_resize
+
+
+def http_predict(url: str, timeout: float, *, auth_token: str | None = None):
     """Return predict(task, frames) -> response dict for a running server."""
+    headers = {"Content-Type": "application/json", **_auth_headers(auth_token)}
 
     def predict(task: str, frames: list[dict]) -> dict:
         body = encode_request_body(task, frames)
-        request = urllib.request.Request(f"{url}/predict", body, {"Content-Type": "application/json"})
+        request = urllib.request.Request(f"{url}/predict", body, headers)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)
 
@@ -154,6 +223,11 @@ class Client:
         jpeg_quality: int = 90,
         log_path: Path | None = None,
         mapping: SO101Mapping | None = None,
+        history: int = HISTORY,
+        plan_steps: int = PLAN_STEPS,
+        resize_images: bool = True,
+        prefetch_steps: int = 0,
+        blend_steps: int = 0,
     ):
         if (
             mapping is not None
@@ -161,6 +235,17 @@ class Client:
         ):
             raise ValueError(
                 "SO-101 mapping is enabled on both robot and Client; configure it in only one place."
+            )
+        if history < 1:
+            raise ValueError(f"history must be >= 1, got {history}")
+        if plan_steps < 1:
+            raise ValueError(f"plan_steps must be >= 1, got {plan_steps}")
+        if prefetch_steps < 0 or prefetch_steps >= plan_steps:
+            raise ValueError(f"prefetch_steps must be in 0..{plan_steps - 1}, got {prefetch_steps}")
+        if blend_steps < 0 or prefetch_steps + blend_steps >= plan_steps:
+            raise ValueError(
+                f"prefetch_steps + blend_steps must be in 0..{plan_steps - 1}, "
+                f"got {prefetch_steps} + {blend_steps}"
             )
         self.robot, self.predict, self.task, self.execute = robot, predict, task, execute
         self.fps, self.arm_jump, self.gripper_jump, self.jpeg_quality = (
@@ -172,7 +257,11 @@ class Client:
         self.log_path = log_path
         self.max_arm_travel = max_arm_travel
         self.mapping = mapping
-        self.frames = collections.deque(maxlen=HISTORY)  # the newest ticks, oldest first
+        self.plan_steps = plan_steps
+        self.resize_images = resize_images
+        self.prefetch_steps = prefetch_steps
+        self.blend_steps = blend_steps
+        self.frames = collections.deque(maxlen=history)  # the newest ticks, oldest first
         self.last_command = None  # what was really sent to the arm; stays None in dry-run
 
     def observe(self) -> list[float]:
@@ -182,8 +271,8 @@ class Client:
         model_state = self.mapping.forward_vector(state_nexarm) if self.mapping is not None else state_nexarm
         self.frames.append(
             {
-                "image_scene": encode_image(observation["scene"], self.jpeg_quality),
-                "image_wrist": encode_image(observation["wrist"], self.jpeg_quality),
+                "image_scene": encode_image(observation["scene"], self.jpeg_quality, resize=self.resize_images),
+                "image_wrist": encode_image(observation["wrist"], self.jpeg_quality, resize=self.resize_images),
                 "state": model_state,
                 "last_command": self.last_command,
             }
@@ -213,101 +302,179 @@ class Client:
         end = None if duration is None else time.perf_counter() + duration
         state = self.observe()
         plan = 0
-        while end is None or time.perf_counter() < end:
-            frames = list(self.frames)
-            payload_bytes = len(encode_request_body(self.task, frames))
-            plan += 1
-            entry = {
-                "time": time.time(),
-                "plan": plan,
-                "task": self.task,
-                "state": state,
-                "n_frames": len(frames),
-                "payload_bytes": payload_bytes,
-            }
-            start = time.perf_counter()
-            try:
-                answer = self.predict(self.task, frames)
-                latency = time.perf_counter() - start
-                commands_model = plan_commands(answer)
-            except OSError as exc:  # timeout, connection refused, HTTP error
-                latency = time.perf_counter() - start
-                self.log(**entry, executed=False, latency_s=latency, error=str(exc))
+
+        def _call_predict(task: str, frames: list[dict]) -> tuple[dict, float]:
+            t0 = time.perf_counter()
+            return self.predict(task, frames), time.perf_counter() - t0
+
+        executor = ThreadPoolExecutor(max_workers=1) if self.prefetch_steps > 0 else None
+        pending: dict | None = None
+        overlap_tail: list[list[float]] = []
+        try:
+            while end is None or time.perf_counter() < end:
+                plan += 1
+                if pending is not None:
+                    req = pending
+                    pending = None
+                    frames = req["frames"]
+                    payload_bytes = req["payload_bytes"]
+                    skip = req["executed_since_submit"]
+                else:
+                    req = None
+                    frames = list(self.frames)
+                    payload_bytes = len(encode_request_body(self.task, frames))
+                    skip = 0
+
+                entry = {
+                    "time": time.time(),
+                    "plan": plan,
+                    "task": self.task,
+                    "state": state,
+                    "n_frames": len(frames),
+                    "payload_bytes": payload_bytes,
+                }
+                start = time.perf_counter()
+                try:
+                    if req is not None:
+                        answer, latency = req["future"].result()
+                        wait_s = time.perf_counter() - start
+                    else:
+                        answer, latency = _call_predict(self.task, frames)
+                        wait_s = latency
+                    commands_model = plan_commands(answer, expected_steps=self.plan_steps)
+                    if skip > 0:
+                        if skip >= len(commands_model):
+                            raise ValueError(
+                                f"prefetch skip {skip} exhausted plan of length {self.plan_steps}"
+                            )
+                        commands_model = commands_model[skip:]
+                except OSError as exc:  # timeout, connection refused, HTTP error
+                    latency = time.perf_counter() - start
+                    self.log(**entry, executed=False, latency_s=latency, error=str(exc))
+                    print(
+                        f"plan {plan}: request failed after {latency:.2f} s "
+                        f"({payload_bytes / 1024:.1f} KB, {len(frames)} frames): {exc}",
+                        flush=True,
+                    )
+                    return f"server: {exc}"
+                except (ValueError, OverflowError) as exc:
+                    latency = time.perf_counter() - start
+                    self.log(**entry, executed=False, latency_s=latency, error=str(exc))
+                    return f"invalid server plan: {exc}"
+                server_s = _parse_server_seconds(answer)
+                network_s = max(0.0, latency - server_s) if server_s is not None else None
+                if self.mapping is not None:
+                    entry.update(first_so101=commands_model[0], last_so101=commands_model[-1])
+                    commands = [self.mapping.inverse_vector(cmd, clamp=True) for cmd in commands_model]
+                else:
+                    commands = commands_model
+                if overlap_tail:
+                    commands = blend_commands(overlap_tail, commands)
+                    overlap_tail = []
+                entry.update(
+                    latency_s=latency,
+                    server_s=server_s,
+                    network_s=network_s,
+                    first=commands[0],
+                    last=commands[-1],
+                )
+                if self.prefetch_steps > 0:
+                    entry.update(wait_s=wait_s, skipped_steps=skip)
+                if end is not None and time.perf_counter() >= end:
+                    self.log(**entry, executed=False, sent_commands=0)
+                    return "duration reached"
+                try:
+                    observation = self.robot.get_observation()
+                except OSError as exc:
+                    self.log(
+                        **entry, executed=False, sent_commands=0, phase="pre_execute_read", error=str(exc)
+                    )
+                    return f"follower read failed before plan {plan} (0 commands sent): {exc}"
+                fresh_state = [float(observation[key]) for key in KEYS]
+                entry["pre_execute_state"] = fresh_state
+                if drift := jump(state, fresh_state, self.arm_jump, self.gripper_jump):
+                    self.log(**entry, executed=False, sent_commands=0, phase="state_changed", error=drift)
+                    return f"plan {plan} rejected: measured state changed during inference: {drift}"
+                state = fresh_state
+                problem = self.plan_problem(state, commands)
+                if problem:
+                    self.log(**entry, executed=False, sent_commands=0, error=problem)
+                    return f"jump guard rejected plan {plan}: {problem}"
+
+                reserve = (
+                    self.blend_steps
+                    if (
+                        self.blend_steps > 0
+                        and len(commands) > self.blend_steps
+                        and (max_plans is None or plan < max_plans)
+                    )
+                    else 0
+                )
+                exec_commands = commands[:-reserve] if reserve > 0 else commands
+                next_tail = commands[-reserve:] if reserve > 0 else []
+
+                can_prefetch = (
+                    executor is not None
+                    and len(exec_commands) > 1
+                    and (max_plans is None or plan < max_plans)
+                )
+                if can_prefetch:
+                    lookahead = min(self.prefetch_steps, len(exec_commands) - 1)
+                    prefetch_trigger = len(exec_commands) - 1 - lookahead
+                else:
+                    prefetch_trigger = None
+
+                chunk_start = time.perf_counter()
+                done = 0
+                for step, command in enumerate(exec_commands):
+                    if end is not None and time.perf_counter() >= end:
+                        break
+                    done += 1
+                    if self.execute:
+                        # The plugin clips to the calibrated range and returns what it really sent.
+                        sent = self.robot.send_action(dict(zip(KEYS, command, strict=True)))
+                        sent_nexarm = [float(sent[key]) for key in KEYS]
+                        self.last_command = (
+                            self.mapping.forward_vector(sent_nexarm)
+                            if self.mapping is not None
+                            else sent_nexarm
+                        )
+                    precise_sleep(max(0.0, chunk_start + (step + 1) / self.fps - time.perf_counter()))
+                    state = self.observe()
+                    if pending is not None:
+                        pending["executed_since_submit"] += 1
+                    elif prefetch_trigger is not None and step == prefetch_trigger:
+                        next_frames = list(self.frames)
+                        next_payload_bytes = len(encode_request_body(self.task, next_frames))
+                        future = executor.submit(_call_predict, self.task, next_frames)
+                        pending = {
+                            "future": future,
+                            "frames": next_frames,
+                            "payload_bytes": next_payload_bytes,
+                            "executed_since_submit": 0,
+                        }
+                overlap_tail = next_tail if done == len(exec_commands) else []
+                sent_count = done if self.execute else 0
+                self.log(**entry, executed=sent_count > 0, sent_commands=sent_count)
+                rate = done / max(time.perf_counter() - chunk_start, 1e-9)
+                mode = "sent" if self.execute else "dry-run"
+                timing = (
+                    f"{latency:.2f} s (server {server_s:.2f} s, network {network_s:.2f} s)"
+                    if server_s is not None and network_s is not None
+                    else f"{latency:.2f} s"
+                )
+                prefetch_note = f", wait {wait_s:.2f} s, skip {skip}" if skip > 0 else ""
                 print(
-                    f"plan {plan}: request failed after {latency:.2f} s "
-                    f"({payload_bytes / 1024:.1f} KB, {len(frames)} frames): {exc}",
+                    f"plan {plan}: {timing}{prefetch_note}, {payload_bytes / 1024:.1f} KB ({len(frames)} frames), "
+                    f"{mode} at {rate:.1f} Hz, first {[round(v, 1) for v in commands[0]]}",
                     flush=True,
                 )
-                return f"server: {exc}"
-            except (ValueError, OverflowError) as exc:
-                latency = time.perf_counter() - start
-                self.log(**entry, executed=False, latency_s=latency, error=str(exc))
-                return f"invalid server plan: {exc}"
-            server_s = _parse_server_seconds(answer)
-            network_s = max(0.0, latency - server_s) if server_s is not None else None
-            if self.mapping is not None:
-                entry.update(first_so101=commands_model[0], last_so101=commands_model[-1])
-                commands = [self.mapping.inverse_vector(cmd, clamp=True) for cmd in commands_model]
-            else:
-                commands = commands_model
-            entry.update(
-                latency_s=latency,
-                server_s=server_s,
-                network_s=network_s,
-                first=commands[0],
-                last=commands[-1],
-            )
-            if end is not None and time.perf_counter() >= end:
-                self.log(**entry, executed=False, sent_commands=0)
-                return "duration reached"
-            try:
-                observation = self.robot.get_observation()
-            except OSError as exc:
-                self.log(**entry, executed=False, sent_commands=0, phase="pre_execute_read", error=str(exc))
-                return f"follower read failed before plan {plan} (0 commands sent): {exc}"
-            fresh_state = [float(observation[key]) for key in KEYS]
-            entry["pre_execute_state"] = fresh_state
-            if drift := jump(state, fresh_state, self.arm_jump, self.gripper_jump):
-                self.log(**entry, executed=False, sent_commands=0, phase="state_changed", error=drift)
-                return f"plan {plan} rejected: measured state changed during inference: {drift}"
-            state = fresh_state
-            problem = self.plan_problem(state, commands)
-            if problem:
-                self.log(**entry, executed=False, sent_commands=0, error=problem)
-                return f"jump guard rejected plan {plan}: {problem}"
-
-            chunk_start = time.perf_counter()
-            done = 0
-            for step, command in enumerate(commands):
-                if end is not None and time.perf_counter() >= end:
-                    break
-                done += 1
-                if self.execute:
-                    # The plugin clips to the calibrated range and returns what it really sent.
-                    sent = self.robot.send_action(dict(zip(KEYS, command, strict=True)))
-                    sent_nexarm = [float(sent[key]) for key in KEYS]
-                    self.last_command = (
-                        self.mapping.forward_vector(sent_nexarm) if self.mapping is not None else sent_nexarm
-                    )
-                precise_sleep(max(0.0, chunk_start + (step + 1) / self.fps - time.perf_counter()))
-                state = self.observe()
-            sent_count = done if self.execute else 0
-            self.log(**entry, executed=sent_count > 0, sent_commands=sent_count)
-            rate = done / max(time.perf_counter() - chunk_start, 1e-9)
-            mode = "sent" if self.execute else "dry-run"
-            timing = (
-                f"{latency:.2f} s (server {server_s:.2f} s, network {network_s:.2f} s)"
-                if server_s is not None and network_s is not None
-                else f"{latency:.2f} s"
-            )
-            print(
-                f"plan {plan}: {timing}, {payload_bytes / 1024:.1f} KB ({len(frames)} frames), "
-                f"{mode} at {rate:.1f} Hz, first {[round(v, 1) for v in commands[0]]}",
-                flush=True,
-            )
-            if max_plans is not None and plan >= max_plans and done == len(commands):
-                return "plan limit reached"
-        return "duration reached"
+                if max_plans is not None and plan >= max_plans and done == len(exec_commands):
+                    return "plan limit reached"
+            return "duration reached"
+        finally:
+            if executor is not None:
+                executor.shutdown(wait=False, cancel_futures=True)
 
 
 def load_follower(config_path: Path):
@@ -329,6 +496,26 @@ def load_follower(config_path: Path):
     # Fail here with a clear message; connect() would otherwise start the calibration dialog.
     load_calibration(robot.calibration_fpath)
     return robot
+
+
+def wait_stable_state(
+    robot,
+    arm_jump: float,
+    gripper_jump: float,
+    *,
+    max_reads: int = 6,
+    delay_s: float = 0.05,
+) -> None:
+    """Discard stale startup reads until two consecutive observations agree within jump limits."""
+    previous: list[float] | None = None
+    for _ in range(max_reads):
+        obs = robot.get_observation()
+        current = [float(obs[key]) for key in KEYS]
+        if previous is not None and jump(previous, current, arm_jump, gripper_jump) is None:
+            return
+        previous = current
+        if delay_s > 0:
+            time.sleep(delay_s)
 
 
 def main():
@@ -361,19 +548,100 @@ def main():
             "NexArm state <-> SO-101 policy commands"
         ),
     )
+    parser.add_argument(
+        "--auth-token",
+        default=None,
+        help="Bearer token for protected HTTPS servers (default: NEXARM_API_TOKEN env var)",
+    )
+    parser.add_argument(
+        "--no-resize",
+        dest="resize_images",
+        action="store_false",
+        default=None,
+        help="send native camera resolution without 256x256 squashing (auto-detected from /health)",
+    )
+    parser.add_argument(
+        "--resize",
+        dest="resize_images",
+        action="store_true",
+        default=None,
+        help="force 256x256 squashing regardless of server policy_type",
+    )
+    parser.add_argument(
+        "--history",
+        type=int,
+        default=None,
+        help=f"history ticks per request (auto from /health, fallback {HISTORY})",
+    )
+    parser.add_argument(
+        "--plan-steps",
+        type=int,
+        default=None,
+        help=f"expected commands per server plan (auto from /health, fallback {PLAN_STEPS})",
+    )
+    parser.add_argument(
+        "--prefetch-steps",
+        type=int,
+        default=0,
+        help="request next plan N steps before chunk end to remove stop-and-go (0=off; e.g. 6 for 24 steps)",
+    )
+    parser.add_argument(
+        "--blend-steps",
+        type=int,
+        default=0,
+        help="smoothly blend N overlap steps between consecutive plans (0=off; e.g. 4 with --prefetch-steps 6)",
+    )
     args = parser.parse_args()
     if (args.config is not None) + args.fake_robot + (args.sim is not None) != 1:
         parser.error("give exactly one of --config, --fake-robot or --sim")
+    if args.history is not None and args.history < 1:
+        parser.error("--history must be >= 1")
+    if args.plan_steps is not None and args.plan_steps < 1:
+        parser.error("--plan-steps must be >= 1")
+    if args.prefetch_steps < 0:
+        parser.error("--prefetch-steps must be >= 0")
+    if args.blend_steps < 0:
+        parser.error("--blend-steps must be >= 0")
     for arg in ("duration", "timeout", "arm_jump", "gripper_jump", "max_arm_travel", "max_plans"):
         value = getattr(args, arg)
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f"--{arg.replace('_', '-')} must be positive and finite")
     url = args.url.rstrip("/")
+    auth_token = (args.auth_token if args.auth_token is not None else os.environ.get("NEXARM_API_TOKEN", "")).strip() or None
+    auth_kw = {"auth_token": auth_token} if auth_token else {}
+    is_remote_https = url.startswith("https://")
+    health_timeout = max(args.timeout, 180.0) if is_remote_https else min(args.timeout, 10.0)
     if args.config:
+        if is_remote_https:
+            print(f"Waiting for server at {url}/health (cold start may take 60-120 s)...", flush=True)
         try:
-            require_ready(url, min(args.timeout, 10.0))
+            health = require_ready(url, health_timeout, **auth_kw)
         except (OSError, ValueError) as exc:
+            if is_remote_https:
+                parser.exit(1, f"Server unavailable at {url}. Check the deployment URL and auth token: {exc}\n")
             parser.exit(1, f"Server unavailable at {url}. Check the SSH tunnel: {exc}\n")
+    else:
+        probe_timeout = health_timeout if is_remote_https else min(args.timeout, 1.0)
+        health = probe_health(url, probe_timeout, **auth_kw)
+
+    history, plan_steps, resize_images = resolve_policy_settings(
+        health,
+        history=args.history,
+        plan_steps=args.plan_steps,
+        resize_images=args.resize_images,
+    )
+    if args.prefetch_steps + args.blend_steps >= plan_steps:
+        parser.error(
+            f"--prefetch-steps + --blend-steps ({args.prefetch_steps + args.blend_steps}) "
+            f"must be < plan_steps ({plan_steps})"
+        )
+    if isinstance(health, dict):
+        print(
+            f"Server ready: {health.get('model')} "
+            f"(policy={health.get('policy_type')}, history={history}, "
+            f"plan_steps={plan_steps}, resize={resize_images})",
+            flush=True,
+        )
 
     if args.sim:
         from sim import MujocoRobot  # needs mujoco: uv run --with mujoco python cloud/client.py ...
@@ -390,7 +658,7 @@ def main():
     args.log.parent.mkdir(parents=True, exist_ok=True)
     client = Client(
         robot,
-        http_predict(url, args.timeout),
+        http_predict(url, args.timeout, **auth_kw),
         args.task,
         execute=args.execute,
         arm_jump=args.arm_jump,
@@ -398,12 +666,19 @@ def main():
         max_arm_travel=args.max_arm_travel,
         log_path=args.log,
         mapping=mapping,
+        history=history,
+        plan_steps=plan_steps,
+        resize_images=resize_images,
+        prefetch_steps=args.prefetch_steps,
+        blend_steps=args.blend_steps,
     )
     print(
         "EXECUTE: commands are sent to the arm." if args.execute else "Dry-run: nothing is sent to the arm."
     )
     robot.connect()  # the real follower switches torque on and holds its position, also in dry-run
     try:
+        if args.config is not None:
+            wait_stable_state(robot, args.arm_jump, args.gripper_jump)
         print("Stopped:", client.run(args.duration, max_plans=args.max_plans))
     except KeyboardInterrupt:
         print("Stopped: Ctrl+C")
