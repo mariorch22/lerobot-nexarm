@@ -647,6 +647,83 @@ def load_follower(config_path: Path):
     return robot
 
 
+def sanitize_url(url: str) -> str:
+    """Strip userinfo, query string, and fragment from a URL so tokens never reach logs."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{parts.port}" if parts.port is not None else host
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
+def _extract_cameras(robot) -> dict[str, dict] | None:
+    cameras = getattr(getattr(robot, "config", None), "cameras", None)
+    if not isinstance(cameras, dict):
+        return None
+    out: dict[str, dict] = {}
+    for name, cam in cameras.items():
+        entry = {}
+        for field in ("index_or_path", "width", "height", "fps", "fourcc"):
+            if hasattr(cam, field):
+                value = getattr(cam, field)
+                entry[field] = str(value) if isinstance(value, Path) else value
+        out[name] = entry
+    return out
+
+
+def build_run_header(
+    *,
+    health: dict | None,
+    robot_mode: str,
+    config_path: Path | None,
+    cameras: dict[str, dict] | None,
+    url: str,
+    task: str,
+    execute: bool,
+    plan_steps: int,
+    history: int,
+    resize_images: bool,
+    reduce_payload: bool,
+    prefetch_steps: int,
+    blend_steps: int,
+    arm_jump: float,
+    gripper_jump: float,
+    max_arm_travel: float | None,
+    so101_mapping: Path | None,
+    stable_timeout: float,
+    stable_arm_tol: float,
+    stable_gripper_tol: float,
+) -> dict:
+    """Build the single per-run provenance record written to the client JSONL log."""
+    return {
+        "type": "run_header",
+        "time": time.time(),
+        "health": health if isinstance(health, dict) else None,
+        "robot_mode": robot_mode,
+        "config_path": str(config_path) if config_path is not None else None,
+        "cameras": cameras,
+        "cli": {
+            "url": sanitize_url(url),
+            "task": task,
+            "execute": bool(execute),
+            "plan_steps": plan_steps,
+            "history": history,
+            "resize_images": bool(resize_images),
+            "reduce_payload": bool(reduce_payload),
+            "prefetch_steps": prefetch_steps,
+            "blend_steps": blend_steps,
+            "arm_jump": arm_jump,
+            "gripper_jump": gripper_jump,
+            "max_arm_travel": max_arm_travel,
+            "so101_mapping": str(so101_mapping) if so101_mapping is not None else None,
+            "stable_timeout": stable_timeout,
+            "stable_arm_tol": stable_arm_tol,
+            "stable_gripper_tol": stable_gripper_tol,
+        },
+    }
+
+
 def wait_stable_state(
     robot,
     arm_jump: float = 2.0,
@@ -897,6 +974,31 @@ def main():
         blend_steps=args.blend_steps,
         reduce_payload=args.reduce_payload,
         image_indices=image_indices,
+    )
+    robot_mode = "real" if args.config is not None else ("sim" if args.sim is not None else "fake")
+    client.log(
+        **build_run_header(
+            health=health,
+            robot_mode=robot_mode,
+            config_path=args.config,
+            cameras=_extract_cameras(robot),
+            url=url,
+            task=args.task,
+            execute=args.execute,
+            plan_steps=plan_steps,
+            history=history,
+            resize_images=resize_images,
+            reduce_payload=args.reduce_payload,
+            prefetch_steps=args.prefetch_steps,
+            blend_steps=args.blend_steps,
+            arm_jump=args.arm_jump,
+            gripper_jump=args.gripper_jump,
+            max_arm_travel=args.max_arm_travel,
+            so101_mapping=args.so101_mapping,
+            stable_timeout=args.stable_timeout,
+            stable_arm_tol=args.stable_arm_tol,
+            stable_gripper_tol=args.stable_gripper_tol,
+        )
     )
     print(
         "EXECUTE: commands are sent to the arm." if args.execute else "Dry-run: nothing is sent to the arm."

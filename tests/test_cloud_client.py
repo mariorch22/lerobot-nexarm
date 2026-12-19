@@ -530,8 +530,99 @@ def test_cli_auto_negotiates_from_health_and_uses_env_auth_token(monkeypatch, tm
     assert captured["probe"] == ("https://demo.modal.run", 180.0, "env-token-42")
     assert captured["predict"] == ("https://demo.modal.run", 30.0, "env-token-42")
     assert captured["frames_len"] == 1
-    entry = json.loads((tmp_path / "client.jsonl").read_text().splitlines()[0])
-    assert entry["n_frames"] == 1 and len(entry["first"]) == 6
+    raw_log = (tmp_path / "client.jsonl").read_text()
+    assert "env-token-42" not in raw_log
+    lines = [json.loads(line) for line in raw_log.splitlines()]
+    assert lines[0]["type"] == "run_header"
+    assert lines[0]["health"]["policy_type"] == "pi05"
+    assert lines[0]["cli"]["url"] == "https://demo.modal.run"
+    assert lines[0]["cli"]["history"] == 1
+    assert lines[0]["cli"]["plan_steps"] == 20
+    assert lines[1]["n_frames"] == 1 and len(lines[1]["first"]) == 6
+
+
+def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path):
+    secret = "super-secret-token-xyz"
+    monkeypatch.setenv("NEXARM_API_TOKEN", secret)
+    monkeypatch.setattr(
+        client,
+        "probe_health",
+        lambda url, timeout, **kw: {
+            "status": "ready",
+            "model": "L20 (clean108)",
+            "policy_type": "flux3",
+            "n_obs_steps": 8,
+            "history_snapshots": 2,
+            "image_indices": [0, 7],
+            "n_action_steps": 32,
+            "adapter_repo": "Mario12355/demo",
+            "adapter_revision": "abc123",
+            "base_revision": "base999",
+        },
+    )
+    monkeypatch.setattr(
+        client,
+        "http_predict",
+        lambda url, timeout, **kw: (lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}),
+    )
+    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+    log_path = tmp_path / "header.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "client.py",
+            "--url",
+            f"https://user:{secret}@example.com:8443/predict?token={secret}#frag",
+            "--task",
+            "pick up pawn",
+            "--fake-robot",
+            "--max-plans",
+            "1",
+            "--reduce-payload",
+            "--prefetch-steps",
+            "4",
+            "--blend-steps",
+            "2",
+            "--stable-timeout",
+            "7.5",
+            "--stable-arm-tol",
+            "1.5",
+            "--stable-gripper-tol",
+            "4.0",
+            "--log",
+            str(log_path),
+        ],
+    )
+    client.main()
+    raw = log_path.read_text(encoding="utf-8")
+    assert secret not in raw
+    assert "auth_token" not in raw
+    header = json.loads(raw.splitlines()[0])
+    assert header["type"] == "run_header"
+    assert header["robot_mode"] == "fake"
+    assert header["config_path"] is None
+    assert header["health"]["adapter_repo"] == "Mario12355/demo"
+    assert header["health"]["adapter_revision"] == "abc123"
+    assert header["health"]["base_revision"] == "base999"
+    assert header["cli"] == {
+        "url": "https://example.com:8443/predict",
+        "task": "pick up pawn",
+        "execute": False,
+        "plan_steps": 32,
+        "history": 8,
+        "resize_images": True,
+        "reduce_payload": True,
+        "prefetch_steps": 4,
+        "blend_steps": 2,
+        "arm_jump": 15.0,
+        "gripper_jump": 30.0,
+        "max_arm_travel": None,
+        "so101_mapping": None,
+        "stable_timeout": 7.5,
+        "stable_arm_tol": 1.5,
+        "stable_gripper_tol": 4.0,
+    }
 
 
 def test_prefetch_overlaps_inference_skips_stale_steps_and_avoids_backward_jump(tmp_path):

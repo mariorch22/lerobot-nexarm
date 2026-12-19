@@ -16,7 +16,9 @@ import argparse
 import base64
 import hmac
 import io
+import json
 import os
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -110,6 +112,102 @@ def reconstruct_image_stack(frames: list[Frame], field: str, indices: list[int])
     return np.stack(stack)
 
 
+def _read_text_if_file(path: Path) -> str | None:
+    try:
+        if path.is_file():
+            value = path.read_text(encoding="utf-8").strip()
+            return value or None
+    except OSError:
+        return None
+    return None
+
+
+def _read_json_if_file(path: Path) -> dict | None:
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+    return None
+
+
+def _resolve_base_revision(policy_dir: Path | None) -> str | None:
+    """Best-effort lookup of base model revision from marker files, config.json, or git."""
+    if policy_dir is None:
+        return None
+    p = Path(policy_dir)
+    for candidate in (p / ".hf_revision", p.parent / ".hf_revision"):
+        if rev := _read_text_if_file(candidate):
+            return rev
+    if cfg := _read_json_if_file(p / "config.json"):
+        for key in ("revision", "hf_revision", "commit_sha", "_commit_hash"):
+            val = cfg.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    try:
+        if (p / ".git").exists() or (p.parent / ".git").exists():
+            out = subprocess.run(
+                ["git", "-C", str(p), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _resolve_adapter_metadata(
+    adapter: Path | None,
+    *,
+    adapter_repo: str | None = None,
+    adapter_revision: str | None = None,
+) -> dict[str, str | None]:
+    """Best-effort lookup of adapter provenance from local marker and config files."""
+    if adapter is None:
+        return {"adapter_repo": None, "adapter_revision": None, "adapter_path": None}
+    p = Path(adapter)
+    repo = adapter_repo
+    revision = adapter_revision
+    search_dirs = (p, p.parent) if p.name == "pretrained_model" else (p,)
+    for directory in search_dirs:
+        if repo is None:
+            repo = _read_text_if_file(directory / ".hf_repo")
+        if revision is None:
+            revision = _read_text_if_file(directory / ".hf_revision")
+        if train_cfg := _read_json_if_file(directory / "train_config.json"):
+            if repo is None:
+                for key in ("repo_id", "adapter_repo", "hf_repo"):
+                    val = train_cfg.get(key)
+                    if isinstance(val, str) and val.strip():
+                        repo = val.strip()
+                        break
+            if revision is None:
+                for key in ("revision", "adapter_revision", "hf_revision", "commit_sha"):
+                    val = train_cfg.get(key)
+                    if isinstance(val, str) and val.strip():
+                        revision = val.strip()
+                        break
+        if adapter_cfg := _read_json_if_file(directory / "adapter_config.json"):
+            if repo is None:
+                val = adapter_cfg.get("repo_id")
+                if isinstance(val, str) and val.strip():
+                    repo = val.strip()
+            if revision is None:
+                val = adapter_cfg.get("revision")
+                if isinstance(val, str) and val.strip():
+                    revision = val.strip()
+    return {
+        "adapter_repo": repo,
+        "adapter_revision": revision,
+        "adapter_path": str(p),
+    }
+
+
 def pad_frames(frames: list[Frame], n: int) -> list[Frame]:
     """Keep the newest n frames; repeat the oldest one at the front if there are fewer."""
     frames = frames[-n:]
@@ -122,6 +220,10 @@ class MockModel:
     n_obs_steps = 1
     history_snapshots = 1
     image_indices = [0]
+    adapter_repo = None
+    adapter_revision = None
+    adapter_path = None
+    base_revision = None
 
     def __init__(self, n_action_steps: int = 32):
         self.n_action_steps = n_action_steps
@@ -191,12 +293,23 @@ class Flux3Model:
         if text_encoder_on_cpu:  # saves about 8 GiB of VRAM
             self.policy.frozen.text_encoder.cpu()
         gpu_name = torch.cuda.get_device_name(0)
-        self.name = f"{gpu_name} ({label})" if label else gpu_name
+        if label:
+            effective_label = label
+        elif adapter is not None:
+            effective_label = Path(adapter).name
+        else:
+            effective_label = None
+        self.name = f"{gpu_name} ({effective_label})" if effective_label else gpu_name
         self.policy_type = "flux3"
         self.n_obs_steps = config.n_obs_steps
         self.history_snapshots = int(getattr(config, "history_snapshots", config.n_obs_steps))
         self.image_indices = snapshot_indices(self.n_obs_steps, self.history_snapshots)
         self.n_action_steps = config.n_action_steps
+        meta = _resolve_adapter_metadata(adapter)
+        self.adapter_repo = meta["adapter_repo"]
+        self.adapter_revision = meta["adapter_revision"]
+        self.adapter_path = meta["adapter_path"]
+        self.base_revision = _resolve_base_revision(p_dir)
 
     def predict(self, request: PredictRequest) -> list[list[float]]:
         torch = self.torch
@@ -265,6 +378,13 @@ class Pi05Model:
         if not 1 <= steps <= config.chunk_size:
             raise ValueError(f"n_action_steps must be in 1..{config.chunk_size}, got {steps}")
         self.n_action_steps = steps
+        is_adapter = (checkpoint / "adapter_config.json").is_file()
+        meta = _resolve_adapter_metadata(checkpoint if is_adapter else None)
+        self.adapter_repo = meta["adapter_repo"]
+        self.adapter_revision = meta["adapter_revision"]
+        self.adapter_path = meta["adapter_path"] if is_adapter else str(checkpoint)
+        base_rev_dir = base_model if base_model is not None else (checkpoint if not is_adapter else None)
+        self.base_revision = _resolve_base_revision(base_rev_dir)
 
     def predict(self, request: PredictRequest) -> list[list[float]]:
         torch = self.torch
@@ -328,6 +448,10 @@ def create_app(load_model, *, eager: bool = False, api_token: str | None = None)
             "history_snapshots": getattr(model, "history_snapshots", None) if model else None,
             "image_indices": getattr(model, "image_indices", None) if model else None,
             "n_action_steps": getattr(model, "n_action_steps", None) if model else None,
+            "adapter_repo": getattr(model, "adapter_repo", None) if model else None,
+            "adapter_revision": getattr(model, "adapter_revision", None) if model else None,
+            "adapter_path": getattr(model, "adapter_path", None) if model else None,
+            "base_revision": getattr(model, "base_revision", None) if model else None,
         }
 
     @app.post("/predict")

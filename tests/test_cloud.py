@@ -4,6 +4,7 @@ import base64
 import hashlib
 import importlib.util
 import io
+import json
 import sys
 from pathlib import Path
 
@@ -927,3 +928,40 @@ def test_health_exposes_snapshot_metadata_and_predict_maps_value_error_to_422(se
         for i in range(8)
     ]
     assert api.post("/predict", json={"task": "x", "frames": ok_frames}).status_code == 200
+
+
+def test_health_exposes_provenance_metadata_and_helpers(server, tmp_path):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    base_dir = tmp_path / "base_policy"
+    base_dir.mkdir()
+    (base_dir / ".hf_revision").write_text("rev-base-123\n", encoding="utf-8")
+    assert server._resolve_base_revision(base_dir) == "rev-base-123"
+
+    run_dir = tmp_path / "run_x"
+    adapter_dir = run_dir / "pretrained_model"
+    adapter_dir.mkdir(parents=True)
+    (run_dir / ".hf_repo").write_text("Mario12355/demo-adapter\n", encoding="utf-8")
+    (adapter_dir / "train_config.json").write_text(
+        json.dumps({"revision": "rev-adapter-456"}), encoding="utf-8"
+    )
+    meta = server._resolve_adapter_metadata(adapter_dir)
+    assert meta == {
+        "adapter_repo": "Mario12355/demo-adapter",
+        "adapter_revision": "rev-adapter-456",
+        "adapter_path": str(adapter_dir),
+    }
+
+    class ProvenanceModel(server.MockModel):
+        adapter_repo = meta["adapter_repo"]
+        adapter_revision = meta["adapter_revision"]
+        adapter_path = meta["adapter_path"]
+        base_revision = "rev-base-123"
+
+    api = TestClient(server.create_app(ProvenanceModel, eager=True))
+    health = api.get("/health").json()
+    assert health["adapter_repo"] == "Mario12355/demo-adapter"
+    assert health["adapter_revision"] == "rev-adapter-456"
+    assert health["adapter_path"] == str(adapter_dir)
+    assert health["base_revision"] == "rev-base-123"
