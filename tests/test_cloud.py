@@ -853,3 +853,77 @@ def test_server_eager_mode_and_bearer_auth(server):
     ok = api.post("/predict", json=payload, headers={"Authorization": "Bearer topsecret"})
     assert ok.status_code == 200
     assert ok.json()["commands"] == [state] * 32
+
+
+def test_snapshot_indices_and_reconstruct_image_stack(server):
+    assert server.snapshot_indices(8, 2) == [0, 7]
+    assert server.snapshot_indices(8, 1) == [7]
+    assert server.snapshot_indices(8, 3) == [0, 4, 7]
+    assert server.snapshot_indices(8, 8) == [0, 1, 2, 3, 4, 5, 6, 7]
+    with pytest.raises(ValueError):
+        server.snapshot_indices(0, 1)
+    with pytest.raises(ValueError):
+        server.snapshot_indices(8, 0)
+
+    red = jpeg((255, 0, 0))
+    green = jpeg((0, 255, 0))
+    blue = jpeg((0, 0, 255))
+    full_frames = [
+        server.Frame(
+            image_scene=red if i == 0 else (blue if i == 7 else green),
+            image_wrist=red if i == 0 else (blue if i == 7 else green),
+            state=[float(i)] * 6,
+        )
+        for i in range(8)
+    ]
+    reduced_frames = [
+        server.Frame(
+            image_scene=red if i == 0 else (blue if i == 7 else None),
+            image_wrist=red if i == 0 else (blue if i == 7 else None),
+            state=[float(i)] * 6,
+        )
+        for i in range(8)
+    ]
+    full_stack = server.reconstruct_image_stack(full_frames, "image_scene", [0, 7])
+    reduced_stack = server.reconstruct_image_stack(reduced_frames, "image_scene", [0, 7])
+    assert full_stack.shape == reduced_stack.shape == (8, 3, 48, 64)
+    assert np.array_equal(full_stack[[0, 7]], reduced_stack[[0, 7]])
+
+    missing = [server.Frame(image_scene=None, image_wrist=None, state=[0.0] * 6) for _ in range(8)]
+    with pytest.raises(ValueError, match="missing image_scene at required snapshot index 0"):
+        server.reconstruct_image_stack(missing, "image_scene", [0, 7])
+
+
+def test_health_exposes_snapshot_metadata_and_predict_maps_value_error_to_422(server):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    class StrictSnapshotModel:
+        name = "strict"
+        policy_type = "flux3"
+        n_obs_steps = 8
+        history_snapshots = 2
+        image_indices = [0, 7]
+        n_action_steps = 32
+
+        def predict(self, request):
+            frames = server.pad_frames(request.frames, self.n_obs_steps)
+            server.reconstruct_image_stack(frames, "image_scene", self.image_indices)
+            return [list(frames[-1].state)] * 32
+
+    api = TestClient(server.create_app(StrictSnapshotModel, eager=True))
+    health = api.get("/health").json()
+    assert health["history_snapshots"] == 2
+    assert health["image_indices"] == [0, 7]
+
+    bad_frames = [{"state": [float(i)] * 6} for i in range(8)]
+    resp = api.post("/predict", json={"task": "x", "frames": bad_frames})
+    assert resp.status_code == 422
+    assert "missing image_scene" in resp.json()["detail"]
+
+    img = jpeg((10, 20, 30))
+    ok_frames = [
+        {"state": [float(i)] * 6, **({"image_scene": img, "image_wrist": img} if i in (0, 7) else {})}
+        for i in range(8)
+    ]
+    assert api.post("/predict", json={"task": "x", "frames": ok_frames}).status_code == 200

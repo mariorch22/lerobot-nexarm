@@ -174,6 +174,25 @@ def resolve_policy_settings(
     return eff_history, eff_plan_steps, eff_resize
 
 
+def resolve_image_indices(health: dict | None, history: int) -> list[int] | None:
+    """Extract validated snapshot image indices from ``/health`` for payload reduction."""
+    if not isinstance(health, dict) or history < 1:
+        return None
+    raw = health.get("image_indices")
+    if (
+        isinstance(raw, list)
+        and raw
+        and all(type(idx) is int and 0 <= idx < history for idx in raw)
+    ):
+        return sorted(set(raw))
+    snapshots = health.get("history_snapshots")
+    if type(snapshots) is int and snapshots >= 1:
+        if snapshots == 1:
+            return [history - 1]
+        return sorted({round(j * (history - 1) / (snapshots - 1)) for j in range(snapshots)})
+    return None
+
+
 def http_predict(url: str, timeout: float, *, auth_token: str | None = None):
     """Return predict(task, frames) -> response dict for a running server."""
     headers = {"Content-Type": "application/json", **_auth_headers(auth_token)}
@@ -228,6 +247,8 @@ class Client:
         resize_images: bool = True,
         prefetch_steps: int = 0,
         blend_steps: int = 0,
+        reduce_payload: bool = False,
+        image_indices: list[int] | None = None,
     ):
         if (
             mapping is not None
@@ -247,6 +268,11 @@ class Client:
                 f"prefetch_steps + blend_steps must be in 0..{plan_steps - 1}, "
                 f"got {prefetch_steps} + {blend_steps}"
             )
+        validated_indices: list[int] | None = None
+        if image_indices is not None:
+            if not image_indices or not all(type(idx) is int and 0 <= idx < history for idx in image_indices):
+                raise ValueError(f"image_indices must be non-empty ints in 0..{history - 1}, got {image_indices}")
+            validated_indices = sorted(set(image_indices))
         self.robot, self.predict, self.task, self.execute = robot, predict, task, execute
         self.fps, self.arm_jump, self.gripper_jump, self.jpeg_quality = (
             fps,
@@ -257,27 +283,57 @@ class Client:
         self.log_path = log_path
         self.max_arm_travel = max_arm_travel
         self.mapping = mapping
+        self.history = history
         self.plan_steps = plan_steps
         self.resize_images = resize_images
         self.prefetch_steps = prefetch_steps
         self.blend_steps = blend_steps
+        self.reduce_payload = bool(reduce_payload)
+        self.image_indices = validated_indices
         self.frames = collections.deque(maxlen=history)  # the newest ticks, oldest first
         self.last_command = None  # what was really sent to the arm; stays None in dry-run
 
     def observe(self) -> list[float]:
-        """Read the arm and both cameras and remember this tick for the next plan."""
+        """Read the arm and both cameras and remember this tick for the next plan.
+
+        Raw RGB arrays are stored here; resize and JPEG encoding happen lazily in
+        ``_build_request_frames`` right before sending a ``/predict`` request.
+        """
         observation = self.robot.get_observation()
         state_nexarm = [float(observation[key]) for key in KEYS]
         model_state = self.mapping.forward_vector(state_nexarm) if self.mapping is not None else state_nexarm
         self.frames.append(
             {
-                "image_scene": encode_image(observation["scene"], self.jpeg_quality, resize=self.resize_images),
-                "image_wrist": encode_image(observation["wrist"], self.jpeg_quality, resize=self.resize_images),
+                "image_scene_rgb": np.asarray(observation["scene"]).copy(),
+                "image_wrist_rgb": np.asarray(observation["wrist"]).copy(),
                 "state": model_state,
                 "last_command": self.last_command,
             }
         )
         return state_nexarm
+
+    def _build_request_frames(self, raw_frames: list[dict]) -> list[dict]:
+        """JPEG-encode raw observation ticks, sending only snapshot images when enabled."""
+        n = len(raw_frames)
+        if self.reduce_payload and self.image_indices is not None and n > 0:
+            # Mirror server pad_frames(): padded[j] comes from raw_frames[max(0, j - (history - n))].
+            pad = max(0, self.history - n)
+            keep_images = {max(0, idx - pad) for idx in self.image_indices}
+        else:
+            keep_images = set(range(n))
+
+        encoded: list[dict] = []
+        for idx, frame in enumerate(raw_frames):
+            item = {"state": frame["state"], "last_command": frame["last_command"]}
+            if idx in keep_images:
+                item["image_scene"] = encode_image(
+                    frame["image_scene_rgb"], self.jpeg_quality, resize=self.resize_images
+                )
+                item["image_wrist"] = encode_image(
+                    frame["image_wrist_rgb"], self.jpeg_quality, resize=self.resize_images
+                )
+            encoded.append(item)
+        return encoded
 
     def log(self, **entry):
         if self.log_path is not None:
@@ -321,7 +377,7 @@ class Client:
                     skip = req["executed_since_submit"]
                 else:
                     req = None
-                    frames = list(self.frames)
+                    frames = self._build_request_frames(list(self.frames))
                     payload_bytes = len(encode_request_body(self.task, frames))
                     skip = 0
 
@@ -444,7 +500,7 @@ class Client:
                     if pending is not None:
                         pending["executed_since_submit"] += 1
                     elif prefetch_trigger is not None and step == prefetch_trigger:
-                        next_frames = list(self.frames)
+                        next_frames = self._build_request_frames(list(self.frames))
                         next_payload_bytes = len(encode_request_body(self.task, next_frames))
                         future = executor.submit(_call_predict, self.task, next_frames)
                         pending = {
@@ -591,6 +647,12 @@ def main():
         default=0,
         help="smoothly blend N overlap steps between consecutive plans (0=off; e.g. 4 with --prefetch-steps 6)",
     )
+    parser.add_argument(
+        "--reduce-payload",
+        action="store_true",
+        default=False,
+        help="send images only for /health['image_indices'] (opt-in; verify GPU parity script first)",
+    )
     args = parser.parse_args()
     if (args.config is not None) + args.fake_robot + (args.sim is not None) != 1:
         parser.error("give exactly one of --config, --fake-robot or --sim")
@@ -630,6 +692,12 @@ def main():
         plan_steps=args.plan_steps,
         resize_images=args.resize_images,
     )
+    image_indices = resolve_image_indices(health, history)
+    if args.reduce_payload and image_indices is None:
+        print(
+            "Warning: --reduce-payload requested, but /health reported no image_indices; sending all images.",
+            flush=True,
+        )
     if args.prefetch_steps + args.blend_steps >= plan_steps:
         parser.error(
             f"--prefetch-steps + --blend-steps ({args.prefetch_steps + args.blend_steps}) "
@@ -671,6 +739,8 @@ def main():
         resize_images=resize_images,
         prefetch_steps=args.prefetch_steps,
         blend_steps=args.blend_steps,
+        reduce_payload=args.reduce_payload,
+        image_indices=image_indices,
     )
     print(
         "EXECUTE: commands are sent to the arm." if args.execute else "Dry-run: nothing is sent to the arm."

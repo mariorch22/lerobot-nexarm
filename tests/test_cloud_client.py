@@ -652,3 +652,68 @@ def test_prefetch_with_blend_steps_prevents_seam_jump_and_preserves_steady_state
     assert len(robot.sent) == 20 + 14 + 18
     pan = [cmd[0] for cmd in robot.sent]
     assert max(abs(b - a) for a, b in zip(pan[:-1], pan[1:], strict=True)) <= 15.0
+
+
+def test_resolve_image_indices():
+    assert client.resolve_image_indices({"image_indices": [7, 0, 7]}, 8) == [0, 7]
+    assert client.resolve_image_indices({"history_snapshots": 2}, 8) == [0, 7]
+    assert client.resolve_image_indices({"history_snapshots": 1}, 8) == [7]
+    assert client.resolve_image_indices({"image_indices": [99]}, 8) is None
+    assert client.resolve_image_indices(None, 8) is None
+
+
+def test_reduce_payload_encodes_only_snapshots_lazily_and_keeps_all_states(monkeypatch):
+    encode_calls = []
+    real_encode = client.encode_image
+
+    def counting_encode(rgb, quality=90, *, resize=True):
+        encode_calls.append(int(rgb[0, 0, 0]))
+        return real_encode(rgb, quality, resize=resize)
+
+    monkeypatch.setattr(client, "encode_image", counting_encode)
+
+    robot = Robot()
+    runner = client.Client(
+        robot,
+        plan_towards(0),
+        "test",
+        history=8,
+        plan_steps=32,
+        reduce_payload=True,
+        image_indices=[0, 7],
+    )
+    # Feed 8 distinct ticks: observe() must NOT JPEG-encode anything.
+    for i in range(8):
+        robot.state = [float(i), 0.0, 0.0, 0.0, 0.0, 50.0]
+        robot.image = np.full((64, 64, 3), i * 20, dtype=np.uint8)
+        runner.observe()
+    assert encode_calls == []
+
+    # Episode start (k=1): only index 0 encoded.
+    encoded_1 = runner._build_request_frames(list(runner.frames)[:1])
+    assert len(encoded_1) == 1 and "image_scene" in encoded_1[0] and "image_wrist" in encoded_1[0]
+    assert len(encode_calls) == 2
+
+    # Partial window (k=3, pad=5): indices 0 and 2 encoded.
+    encode_calls.clear()
+    encoded_3 = runner._build_request_frames(list(runner.frames)[:3])
+    assert [i for i, f in enumerate(encoded_3) if "image_scene" in f] == [0, 2]
+    assert [f["state"][0] for f in encoded_3] == [0.0, 1.0, 2.0]
+    assert len(encode_calls) == 4
+
+    # Full window (k=8): only indices 0 and 7 encoded (4 JPEG calls instead of 16), all 8 states preserved.
+    encode_calls.clear()
+    encoded_8 = runner._build_request_frames(list(runner.frames))
+    assert [i for i, f in enumerate(encoded_8) if "image_scene" in f] == [0, 7]
+    assert [i for i, f in enumerate(encoded_8) if "image_wrist" in f] == [0, 7]
+    assert [f["state"][0] for f in encoded_8] == [float(i) for i in range(8)]
+    assert len(encode_calls) == 4
+
+    # Payload is dramatically smaller than full 8-frame encoding.
+    full_runner = client.Client(robot, plan_towards(0), "test", history=8, plan_steps=32, reduce_payload=False)
+    full_runner.frames = runner.frames
+    encoded_full = full_runner._build_request_frames(list(full_runner.frames))
+    assert all("image_scene" in f and "image_wrist" in f for f in encoded_full)
+    full_size = len(client.encode_request_body("test", encoded_full))
+    reduced_size = len(client.encode_request_body("test", encoded_8))
+    assert reduced_size < full_size * 0.4

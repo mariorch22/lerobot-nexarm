@@ -34,8 +34,10 @@ ENCODERS_DIR = MODELS / "flux-3-action-base"
 class Frame(BaseModel):
     """One control tick. Arm joints in degrees, gripper 0..100, same order as the plugin."""
 
-    image_scene: str  # base64 JPEG, fixed scene camera
-    image_wrist: str  # base64 JPEG, wrist camera
+    # Base64 JPEG per camera. May be omitted on non-snapshot history frames when the
+    # client sends only the indices reported by /health["image_indices"].
+    image_scene: str | None = None  # fixed scene camera
+    image_wrist: str | None = None  # wrist camera
     state: list[float] = Field(min_length=6, max_length=6)
     # Command that was sent to the arm right before this tick; None at episode start.
     last_command: list[float] | None = Field(default=None, min_length=6, max_length=6)
@@ -59,6 +61,55 @@ def decode_image(encoded: str) -> np.ndarray:
     return np.asarray(image, dtype=np.float32).transpose(2, 0, 1) / 255
 
 
+def snapshot_indices(history: int, snapshots: int) -> list[int]:
+    """Return observation-frame indices consumed by FLUX 3 Action's ``pack_history_video``.
+
+    Mirrors ``lerobot.policies.flux3.f3.packing.pack_history_video``:
+    ``[history - 1]`` when ``snapshots == 1``, else evenly spaced rounded indices.
+    """
+    if history < 1:
+        raise ValueError(f"history must be >= 1, got {history}")
+    if snapshots < 1:
+        raise ValueError(f"snapshots must be >= 1, got {snapshots}")
+    if snapshots == 1:
+        return [history - 1]
+    return [round(j * (history - 1) / (snapshots - 1)) for j in range(snapshots)]
+
+
+def reconstruct_image_stack(frames: list[Frame], field: str, indices: list[int]) -> np.ndarray:
+    """Decode frames into a ``(T, 3, H, W)`` float32 stack, filling omitted non-snapshot slots.
+
+    Every index in ``indices`` must carry a non-None base64 image. If non-snapshot
+    frames omit images (reduced payload mode), they are filled from the nearest
+    decoded snapshot so the tensor shape stays ``(len(frames), 3, H, W)`` while the
+    snapshot slices remain bit-identical to full-payload decoding.
+    """
+    if not frames:
+        raise ValueError("frames must be non-empty")
+    decoded: dict[int, np.ndarray] = {}
+    for idx in indices:
+        if not 0 <= idx < len(frames):
+            raise ValueError(f"snapshot index {idx} out of range for {len(frames)} frames")
+        encoded = getattr(frames[idx], field)
+        if encoded is None:
+            raise ValueError(f"missing {field} at required snapshot index {idx}")
+        decoded[idx] = decode_image(encoded)
+    for idx, frame in enumerate(frames):
+        if idx in decoded:
+            continue
+        encoded = getattr(frame, field)
+        if encoded is not None:
+            decoded[idx] = decode_image(encoded)
+    first_idx = min(decoded)
+    current = decoded[first_idx]
+    stack = []
+    for idx in range(len(frames)):
+        if idx in decoded:
+            current = decoded[idx]
+        stack.append(current)
+    return np.stack(stack)
+
+
 def pad_frames(frames: list[Frame], n: int) -> list[Frame]:
     """Keep the newest n frames; repeat the oldest one at the front if there are fewer."""
     frames = frames[-n:]
@@ -69,6 +120,8 @@ class MockModel:
     name = "mock"
     policy_type = "mock"
     n_obs_steps = 1
+    history_snapshots = 1
+    image_indices = [0]
 
     def __init__(self, n_action_steps: int = 32):
         self.n_action_steps = n_action_steps
@@ -141,6 +194,8 @@ class Flux3Model:
         self.name = f"{gpu_name} ({label})" if label else gpu_name
         self.policy_type = "flux3"
         self.n_obs_steps = config.n_obs_steps
+        self.history_snapshots = int(getattr(config, "history_snapshots", config.n_obs_steps))
+        self.image_indices = snapshot_indices(self.n_obs_steps, self.history_snapshots)
         self.n_action_steps = config.n_action_steps
 
     def predict(self, request: PredictRequest) -> list[list[float]]:
@@ -152,10 +207,10 @@ class Flux3Model:
             # Anchor for integrating the predicted deltas into absolute commands.
             "observation.command_history": torch.tensor([f.last_command or f.state for f in frames])[None],
             "observation.images.scene": torch.from_numpy(
-                np.stack([decode_image(f.image_scene) for f in frames])
+                reconstruct_image_stack(frames, "image_scene", self.image_indices)
             )[None],
             "observation.images.wrist": torch.from_numpy(
-                np.stack([decode_image(f.image_wrist) for f in frames])
+                reconstruct_image_stack(frames, "image_wrist", self.image_indices)
             )[None],
             "task": [request.task],
         }
@@ -204,6 +259,8 @@ class Pi05Model:
         )
         self.name = f"pi05 ({torch.cuda.get_device_name(0)})"
         self.n_obs_steps = config.n_obs_steps
+        self.history_snapshots = 1
+        self.image_indices = snapshot_indices(self.n_obs_steps, 1)
         steps = n_action_steps if n_action_steps is not None else min(32, config.n_action_steps)
         if not 1 <= steps <= config.chunk_size:
             raise ValueError(f"n_action_steps must be in 1..{config.chunk_size}, got {steps}")
@@ -212,6 +269,8 @@ class Pi05Model:
     def predict(self, request: PredictRequest) -> list[list[float]]:
         torch = self.torch
         frame = request.frames[-1]
+        if frame.image_scene is None or frame.image_wrist is None:
+            raise ValueError("missing image_scene or image_wrist on newest frame")
         # Unbatched single tick; PI05's preprocessor starts with to_batch_processor.
         batch = {
             "observation.state": torch.tensor(frame.state, dtype=torch.float32),
@@ -266,6 +325,8 @@ def create_app(load_model, *, eager: bool = False, api_token: str | None = None)
             "error": state["error"],
             "policy_type": getattr(model, "policy_type", None) if model else None,
             "n_obs_steps": getattr(model, "n_obs_steps", None) if model else None,
+            "history_snapshots": getattr(model, "history_snapshots", None) if model else None,
+            "image_indices": getattr(model, "image_indices", None) if model else None,
             "n_action_steps": getattr(model, "n_action_steps", None) if model else None,
         }
 
@@ -280,7 +341,10 @@ def create_app(load_model, *, eager: bool = False, api_token: str | None = None)
             raise HTTPException(503, f"model is {state['status']}")
         start = time.perf_counter()
         with lock:
-            commands = state["model"].predict(request)
+            try:
+                commands = state["model"].predict(request)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         return PredictResponse(commands=commands, seconds=time.perf_counter() - start)
 
     return app
