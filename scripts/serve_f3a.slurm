@@ -32,6 +32,8 @@
 # Submit with optional overrides:
 #   sbatch scripts/serve_f3a.slurm
 #   TEXT_ENCODER_ON_CPU=1 MERGE_LORA=0 PORT=8000 sbatch scripts/serve_f3a.slurm
+#   # For baseline clean108 checkpoint: override MAPPING_PATH to calib/nexarm_to_so101.json!
+#   MAPPING_PATH=/data/raachmario/lerobot-nexarm/calib/nexarm_to_so101.json sbatch scripts/serve_f3a.slurm
 
 set -euo pipefail
 
@@ -43,6 +45,7 @@ VENV_PYTHON="${VENV_PYTHON:-/data/raachmario/lerobot/.venv/bin/python}"
 POLICY_DIR="${POLICY_DIR:-/data/raachmario/models/flux-3-action-so101}"
 ENCODERS_DIR="${ENCODERS_DIR:-/data/raachmario/models/flux-3-action-base}"
 ADAPTER_DIR="${ADAPTER_DIR:-/data/raachmario/adapters/queenskiss_clean108_step8500/pretrained_model}"
+MAPPING_PATH="${MAPPING_PATH:-${REPO_DIR}/calib/nexarm_to_so101_v2.json}"
 TEXT_ENCODER_ON_CPU="${TEXT_ENCODER_ON_CPU:-0}"
 MERGE_LORA="${MERGE_LORA:-0}"
 PORT="${PORT:-8000}"
@@ -54,6 +57,7 @@ echo "python:       ${VENV_PYTHON}"
 echo "policy_dir:   ${POLICY_DIR}"
 echo "encoders_dir: ${ENCODERS_DIR}"
 echo "adapter_dir:  ${ADAPTER_DIR:-<none>}"
+echo "mapping_path: ${MAPPING_PATH}"
 echo "port:         ${PORT}"
 echo "te_on_cpu:    ${TEXT_ENCODER_ON_CPU}"
 echo "merge_lora:   ${MERGE_LORA}"
@@ -64,6 +68,7 @@ command -v "${VENV_PYTHON}" >/dev/null 2>&1 || { echo "ERROR: python not found: 
 [[ -d "${ENCODERS_DIR}" ]] || { echo "ERROR: missing ENCODERS_DIR: ${ENCODERS_DIR}" >&2; exit 1; }
 [[ -f "${ENCODERS_DIR}/video_vae.safetensors" ]] || { echo "ERROR: missing video_vae.safetensors in ${ENCODERS_DIR}" >&2; exit 1; }
 [[ -d "${ENCODERS_DIR}/text_encoder" ]] || { echo "ERROR: missing text_encoder/ in ${ENCODERS_DIR}" >&2; exit 1; }
+[[ -f "${MAPPING_PATH}" ]] || { echo "ERROR: missing MAPPING_PATH: ${MAPPING_PATH}" >&2; exit 1; }
 if [[ -n "${ADAPTER_DIR}" && ! -d "${ADAPTER_DIR}" ]]; then
     echo "ERROR: missing ADAPTER_DIR: ${ADAPTER_DIR}" >&2
     exit 1
@@ -75,6 +80,7 @@ CMD=(
     "${VENV_PYTHON}" "${REPO_DIR}/cloud/server.py"
     --policy-dir "${POLICY_DIR}"
     --encoders-dir "${ENCODERS_DIR}"
+    --so101-mapping "${MAPPING_PATH}"
     --port "${PORT}"
 )
 if [[ -n "${ADAPTER_DIR}" ]]; then

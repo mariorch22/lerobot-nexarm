@@ -619,6 +619,7 @@ def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path)
         "gripper_jump": 30.0,
         "max_arm_travel": None,
         "so101_mapping": None,
+        "so101_mapping_sha256": None,
         "stable_timeout": 7.5,
         "stable_arm_tol": 1.5,
         "stable_gripper_tol": 4.0,
@@ -1054,6 +1055,7 @@ def test_inference_yamls_match_record_camera_settings():
 def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monkeypatch, tmp_path):
     mapping_path = tmp_path / "map.json"
     mapping_path.write_text("{}", encoding="utf-8")
+    mapping_digest = client.mapping_sha256(mapping_path)
     monkeypatch.setattr(client, "EVAL_PRESET_MAPPING", mapping_path)
     monkeypatch.setattr(client, "load_so101_mapping", lambda path, **kw: None)
     monkeypatch.setattr(
@@ -1065,6 +1067,7 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
             "policy_type": "flux3",
             "n_obs_steps": 8,
             "n_action_steps": 20,
+            "so101_mapping_sha256": mapping_digest,
         },
     )
     monkeypatch.setattr(
@@ -1148,6 +1151,7 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
             "policy_type": "flux3",
             "n_obs_steps": 8,
             "n_action_steps": 32,
+            "so101_mapping_sha256": mapping_digest,
         },
     )
     monkeypatch.setattr(
@@ -1166,3 +1170,71 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
     assert loaded_configs == [Path("examples/nexarm/inference_f3a_live.yaml")]
     default_header = json.loads(default_cfg_log.read_text(encoding="utf-8").splitlines()[0])
     assert default_header["config_path"] == str(Path("examples/nexarm/inference_f3a_live.yaml"))
+    assert default_header["cli"]["so101_mapping_sha256"] == mapping_digest
+
+
+def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatch, tmp_path):
+    v1_map = tmp_path / "v1.json"
+    v2_map = tmp_path / "v2.json"
+    v1_map.write_text('{"gripper":{"k":1.0}}\n', encoding="utf-8")
+    v2_map.write_text('{"gripper":{"k":0.4}}\n', encoding="utf-8")
+    d1 = client.mapping_sha256(v1_map)
+    d2 = client.mapping_sha256(v2_map)
+    assert d1 != d2
+
+    # Unit checks for helper.
+    assert client.verify_mapping_compatibility({"so101_mapping_sha256": d2}, v2_map, eval_preset=True) == d2
+    with pytest.raises(ValueError, match="mismatch"):
+        client.verify_mapping_compatibility({"so101_mapping_sha256": d1}, v2_map, eval_preset=False)
+    with pytest.raises(ValueError, match="no --so101-mapping"):
+        client.verify_mapping_compatibility({"so101_mapping_sha256": d1}, None, eval_preset=False)
+    with pytest.raises(ValueError, match="so101_mapping_sha256"):
+        client.verify_mapping_compatibility({"status": "ready"}, v2_map, eval_preset=True)
+
+    # CLI check: mismatch aborts with Exit 1 BEFORE robot.connect() / predict().
+    connected = []
+    predict_calls = []
+
+    class GuardRobot:
+        def connect(self):
+            connected.append(True)
+
+        def disconnect(self):
+            pass
+
+    monkeypatch.setattr(client, "load_follower", lambda path: GuardRobot())
+    monkeypatch.setattr(client, "load_so101_mapping", lambda path, **kw: None)
+    monkeypatch.setattr(
+        client,
+        "require_ready",
+        lambda url, timeout, **kw: {
+            "status": "ready",
+            "policy_type": "flux3",
+            "n_obs_steps": 8,
+            "n_action_steps": 32,
+            "so101_mapping_sha256": d1,
+        },
+    )
+    monkeypatch.setattr(
+        client,
+        "http_predict",
+        lambda url, timeout, **kw: (lambda task, frames: predict_calls.append(1)),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "client.py",
+            "--task",
+            "pick",
+            "--config",
+            "examples/nexarm/inference_f3a_live.yaml",
+            "--so101-mapping",
+            str(v2_map),
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        client.main()
+    assert exc_info.value.code == 1
+    assert connected == []
+    assert predict_calls == []

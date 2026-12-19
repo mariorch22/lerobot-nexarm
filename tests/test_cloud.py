@@ -1085,3 +1085,26 @@ def test_flux3_merge_lora_opt_in_and_health_flag(server, monkeypatch, tmp_path):
         encoders_dir=encoders_dir,
     )
     assert nested.name == "FakeL20 (queenskiss_clean108_step8500)"
+
+
+def test_health_reports_so101_mapping_sha256_normalized_for_line_endings(server, tmp_path):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    lf_path = tmp_path / "map_lf.json"
+    crlf_path = tmp_path / "map_crlf.json"
+    content = '{\n  "joints": {}\n}\n'
+    lf_path.write_bytes(content.encode("utf-8"))
+    crlf_path.write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
+    expected = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    api_lf = TestClient(server.create_app(server.MockModel, eager=True, so101_mapping=lf_path))
+    api_crlf = TestClient(server.create_app(server.MockModel, eager=True, so101_mapping=crlf_path))
+    health_lf = api_lf.get("/health").json()
+    health_crlf = api_crlf.get("/health").json()
+    assert health_lf["so101_mapping_sha256"] == expected
+    assert health_crlf["so101_mapping_sha256"] == expected
+    assert health_lf["so101_mapping_path"] == str(lf_path)
+
+    api_none = TestClient(server.create_app(server.MockModel, eager=True))
+    assert api_none.get("/health").json()["so101_mapping_sha256"] is None

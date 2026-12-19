@@ -14,6 +14,7 @@ It keeps no state between requests: every plan resets the policy and both proces
 
 import argparse
 import base64
+import hashlib
 import hmac
 import io
 import json
@@ -130,6 +131,18 @@ def _read_json_if_file(path: Path) -> dict | None:
     except (OSError, json.JSONDecodeError):
         return None
     return None
+
+
+def _mapping_sha256(path: Path | None) -> str | None:
+    """SHA-256 of a mapping JSON file with CRLF normalized to LF (matches sha256sum on Linux)."""
+    if path is None:
+        return None
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"SO-101 mapping file not found: {p}")
+    raw = p.read_bytes().replace(b"\r\n", b"\n")
+    json.loads(raw.decode("utf-8"))  # fail fast on malformed JSON
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _resolve_base_revision(policy_dir: Path | None) -> str | None:
@@ -427,11 +440,19 @@ def _verify_bearer_token(authorization: str | None, expected_token: str) -> None
         raise HTTPException(status_code=401, detail="invalid or missing bearer token")
 
 
-def create_app(load_model, *, eager: bool = False, api_token: str | None = None) -> FastAPI:
+def create_app(
+    load_model,
+    *,
+    eager: bool = False,
+    api_token: str | None = None,
+    so101_mapping: Path | None = None,
+) -> FastAPI:
     app = FastAPI(title="NexArm F3A inference")
     state = {"status": "loading", "model": None, "error": None}
     lock = threading.Lock()  # one GPU, one robot: one prediction at a time
     token = (api_token or "").strip() or None
+    mapping_sha256 = _mapping_sha256(so101_mapping)
+    mapping_path_str = str(so101_mapping) if so101_mapping is not None else None
 
     def load():
         try:
@@ -464,6 +485,8 @@ def create_app(load_model, *, eager: bool = False, api_token: str | None = None)
             "adapter_path": getattr(model, "adapter_path", None) if model else None,
             "base_revision": getattr(model, "base_revision", None) if model else None,
             "merged_lora": getattr(model, "merged_lora", None) if model else None,
+            "so101_mapping_sha256": mapping_sha256,
+            "so101_mapping_path": mapping_path_str,
         }
 
     @app.post("/predict")
@@ -527,6 +550,12 @@ def main():
         help="commands returned per /predict call (default 32)",
     )
     parser.add_argument(
+        "--so101-mapping",
+        type=Path,
+        default=None,
+        help="expected SO-101 mapping JSON whose SHA-256 is exposed in /health['so101_mapping_sha256']",
+    )
+    parser.add_argument(
         "--api-token",
         default=None,
         help="optional Bearer token required on /predict (default: NEXARM_API_TOKEN env var)",
@@ -556,7 +585,11 @@ def main():
             )
 
     api_token = args.api_token if args.api_token is not None else os.environ.get("NEXARM_API_TOKEN")
-    uvicorn.run(create_app(load_model, api_token=api_token), host="127.0.0.1", port=args.port)
+    uvicorn.run(
+        create_app(load_model, api_token=api_token, so101_mapping=args.so101_mapping),
+        host="127.0.0.1",
+        port=args.port,
+    )
 
 
 if __name__ == "__main__":

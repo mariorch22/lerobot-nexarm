@@ -22,6 +22,7 @@ import argparse
 import base64
 import collections
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import http.client
 import io
 import json
@@ -661,6 +662,49 @@ def load_follower(config_path: Path):
     return robot
 
 
+def mapping_sha256(path: Path) -> str:
+    """SHA-256 of a mapping JSON file with CRLF normalized to LF (matches sha256sum on Linux)."""
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def verify_mapping_compatibility(
+    health: dict | None,
+    mapping_path: Path | None,
+    *,
+    eval_preset: bool = False,
+) -> str | None:
+    """Verify client ``--so101-mapping`` SHA-256 against server ``/health['so101_mapping_sha256']``.
+
+    Returns the client's SHA-256 hex digest (or ``None`` if no mapping is configured).
+    Raises ``ValueError`` on mismatch, missing mapping when required by server, or missing
+    server digest under ``--eval-preset``.
+    """
+    expected_raw = health.get("so101_mapping_sha256") if isinstance(health, dict) else None
+    expected = expected_raw.strip().lower() if isinstance(expected_raw, str) and expected_raw.strip() else None
+    actual = mapping_sha256(mapping_path) if mapping_path is not None and Path(mapping_path).is_file() else None
+
+    if eval_preset:
+        if actual is None:
+            raise ValueError("--eval-preset requires an existing --so101-mapping file")
+        if expected is None:
+            raise ValueError(
+                "--eval-preset requires server /health['so101_mapping_sha256'] "
+                "(start cloud/server.py with --so101-mapping)"
+            )
+    if expected is not None:
+        if actual is None:
+            raise ValueError(
+                f"server expects SO-101 mapping sha256={expected}, "
+                "but client has no --so101-mapping file"
+            )
+        if actual != expected:
+            raise ValueError(
+                f"SO-101 mapping mismatch for {mapping_path}: "
+                f"client sha256={actual} != server sha256={expected}"
+            )
+    return actual
+
+
 def sanitize_url(url: str) -> str:
     """Strip userinfo, query string, and fragment from a URL so tokens never reach logs."""
     parts = urllib.parse.urlsplit(url)
@@ -709,6 +753,7 @@ def build_run_header(
     stable_arm_tol: float,
     stable_gripper_tol: float,
     eval_preset: bool = False,
+    so101_mapping_sha256: str | None = None,
 ) -> dict:
     """Build the single per-run provenance record written to the client JSONL log."""
     return {
@@ -733,6 +778,7 @@ def build_run_header(
             "gripper_jump": gripper_jump,
             "max_arm_travel": max_arm_travel,
             "so101_mapping": str(so101_mapping) if so101_mapping is not None else None,
+            "so101_mapping_sha256": so101_mapping_sha256,
             "stable_timeout": stable_timeout,
             "stable_arm_tol": stable_arm_tol,
             "stable_gripper_tol": stable_gripper_tol,
@@ -967,6 +1013,13 @@ def main():
         probe_timeout = health_timeout if is_remote_https else min(args.timeout, 1.0)
         health = probe_health(url, probe_timeout, **auth_kw)
 
+    try:
+        client_mapping_sha256 = verify_mapping_compatibility(
+            health, args.so101_mapping, eval_preset=args.eval_preset
+        )
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"Stopped before plan 1: {exc}\n")
+
     history, plan_steps, resize_images = resolve_policy_settings(
         health,
         history=args.history,
@@ -1048,6 +1101,7 @@ def main():
             stable_arm_tol=args.stable_arm_tol,
             stable_gripper_tol=args.stable_gripper_tol,
             eval_preset=args.eval_preset,
+            so101_mapping_sha256=client_mapping_sha256,
         )
     )
     print(

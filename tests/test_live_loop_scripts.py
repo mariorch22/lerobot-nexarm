@@ -161,6 +161,7 @@ def test_serve_f3a_slurm_configuration_and_preflight():
         "POLICY_DIR",
         "ENCODERS_DIR",
         "ADAPTER_DIR",
+        "MAPPING_PATH",
         "TEXT_ENCODER_ON_CPU",
         "MERGE_LORA",
         "PORT",
@@ -171,6 +172,7 @@ def test_serve_f3a_slurm_configuration_and_preflight():
     assert "pretrained_model" in text
     assert "--policy-dir" in text
     assert "--encoders-dir" in text
+    assert "--so101-mapping" in text
     assert "scp -r" in text
     assert "ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180" in text
 
