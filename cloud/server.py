@@ -224,6 +224,7 @@ class MockModel:
     adapter_revision = None
     adapter_path = None
     base_revision = None
+    merged_lora = False
 
     def __init__(self, n_action_steps: int = 32):
         self.n_action_steps = n_action_steps
@@ -266,6 +267,7 @@ class Flux3Model:
         policy_dir: Path | None = None,
         encoders_dir: Path | None = None,
         label: str | None = None,
+        merge_lora: bool = False,
     ):
         import torch
         from lerobot.policies.factory import make_pre_post_processors
@@ -279,10 +281,14 @@ class Flux3Model:
         config.video_vae_id = str(e_dir / "video_vae.safetensors")
         config.text_encoder_id = str(e_dir / "text_encoder")
         self.policy = Flux3Policy.from_pretrained(str(p_dir), config=config).eval()
+        self.merged_lora = False
         if adapter is not None:  # optional LoRA adapter trained on our own data
             from peft import PeftModel
 
             self.policy = PeftModel.from_pretrained(self.policy, str(adapter)).eval()
+            if merge_lora:
+                self.policy = self.policy.merge_and_unload().eval()
+                self.merged_lora = True
         # An adapter directory carries its own saved processors; otherwise use the base ones.
         self.preprocessor, self.postprocessor = make_pre_post_processors(
             config,
@@ -385,6 +391,7 @@ class Pi05Model:
         self.adapter_path = meta["adapter_path"] if is_adapter else str(checkpoint)
         base_rev_dir = base_model if base_model is not None else (checkpoint if not is_adapter else None)
         self.base_revision = _resolve_base_revision(base_rev_dir)
+        self.merged_lora = False
 
     def predict(self, request: PredictRequest) -> list[list[float]]:
         torch = self.torch
@@ -452,6 +459,7 @@ def create_app(load_model, *, eager: bool = False, api_token: str | None = None)
             "adapter_revision": getattr(model, "adapter_revision", None) if model else None,
             "adapter_path": getattr(model, "adapter_path", None) if model else None,
             "base_revision": getattr(model, "base_revision", None) if model else None,
+            "merged_lora": getattr(model, "merged_lora", None) if model else None,
         }
 
     @app.post("/predict")
@@ -495,6 +503,12 @@ def main():
     )
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
     parser.add_argument(
+        "--merge-lora",
+        action="store_true",
+        default=False,
+        help="merge LoRA adapter into base weights via merge_and_unload() (opt-in; verify parity first)",
+    )
+    parser.add_argument(
         "--pi05", type=Path, help="PI0.5 pretrained_model directory (serves Pi0.5 instead of FLUX 3 Action)"
     )
     parser.add_argument(
@@ -534,6 +548,7 @@ def main():
                 args.text_encoder_on_cpu,
                 policy_dir=args.policy_dir,
                 encoders_dir=args.encoders_dir,
+                merge_lora=args.merge_lora,
             )
 
     api_token = args.api_token if args.api_token is not None else os.environ.get("NEXARM_API_TOKEN")

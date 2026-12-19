@@ -965,3 +965,113 @@ def test_health_exposes_provenance_metadata_and_helpers(server, tmp_path):
     assert health["adapter_revision"] == "rev-adapter-456"
     assert health["adapter_path"] == str(adapter_dir)
     assert health["base_revision"] == "rev-base-123"
+
+
+def test_flux3_merge_lora_opt_in_and_health_flag(server, monkeypatch, tmp_path):
+    import types
+
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    calls: list[str] = []
+
+    class FakeConfig:
+        device = "cpu"
+        video_vae_id = ""
+        text_encoder_id = ""
+        n_obs_steps = 8
+        history_snapshots = 2
+        n_action_steps = 32
+
+        @classmethod
+        def from_pretrained(cls, path):
+            calls.append(f"config:{path}")
+            return cls()
+
+    class FakeBasePolicy:
+        def eval(self):
+            return self
+
+    class FakeFlux3Policy:
+        @classmethod
+        def from_pretrained(cls, path, config=None):
+            calls.append(f"policy:{path}")
+            return FakeBasePolicy()
+
+    class FakeMergedPolicy:
+        def eval(self):
+            calls.append("merged.eval")
+            return self
+
+    class FakePeftWrapper:
+        def eval(self):
+            calls.append("peft.eval")
+            return self
+
+        def merge_and_unload(self):
+            calls.append("merge_and_unload")
+            return FakeMergedPolicy()
+
+    class FakePeftModel:
+        @classmethod
+        def from_pretrained(cls, policy, adapter):
+            calls.append(f"peft:{adapter}")
+            return FakePeftWrapper()
+
+    fake_torch = types.SimpleNamespace(
+        cuda=types.SimpleNamespace(get_device_name=lambda idx: "FakeL20")
+    )
+    fake_factory = types.SimpleNamespace(
+        make_pre_post_processors=lambda *a, **kw: ("pre", "post")
+    )
+    fake_flux3 = types.SimpleNamespace(Flux3Config=FakeConfig, Flux3Policy=FakeFlux3Policy)
+    fake_peft = types.SimpleNamespace(PeftModel=FakePeftModel)
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "lerobot.policies.factory", fake_factory)
+    monkeypatch.setitem(sys.modules, "lerobot.policies.flux3", fake_flux3)
+    monkeypatch.setitem(sys.modules, "peft", fake_peft)
+
+    policy_dir = tmp_path / "flux-3-action-so101"
+    encoders_dir = tmp_path / "flux-3-action-base"
+    adapter_dir = tmp_path / "my_adapter_step8500"
+    policy_dir.mkdir()
+    encoders_dir.mkdir()
+    adapter_dir.mkdir()
+
+    # Default merge_lora=False keeps PeftModel wrapper and includes adapter dir name in model name.
+    unmerged = server.Flux3Model(
+        adapter=adapter_dir,
+        policy_dir=policy_dir,
+        encoders_dir=encoders_dir,
+    )
+    assert unmerged.merged_lora is False
+    assert unmerged.name == "FakeL20 (my_adapter_step8500)"
+    assert isinstance(unmerged.policy, FakePeftWrapper)
+    assert "merge_and_unload" not in calls
+
+    # Opt-in merge_lora=True merges adapter weights and exposes merged_lora=True in /health.
+    calls.clear()
+    merged = server.Flux3Model(
+        adapter=adapter_dir,
+        policy_dir=policy_dir,
+        encoders_dir=encoders_dir,
+        merge_lora=True,
+    )
+    assert merged.merged_lora is True
+    assert isinstance(merged.policy, FakeMergedPolicy)
+    assert "merge_and_unload" in calls
+    api = TestClient(server.create_app(lambda: merged, eager=True))
+    assert api.get("/health").json()["merged_lora"] is True
+
+    # Without adapter, merge_lora=True is a no-op.
+    calls.clear()
+    base_only = server.Flux3Model(
+        adapter=None,
+        policy_dir=policy_dir,
+        encoders_dir=encoders_dir,
+        merge_lora=True,
+    )
+    assert base_only.merged_lora is False
+    assert isinstance(base_only.policy, FakeBasePolicy)
+    assert "merge_and_unload" not in calls
