@@ -481,6 +481,18 @@ def main():
         "--mock-sweep", action="store_true", help="no model, slow test motion (simulation only!)"
     )
     parser.add_argument("--adapter", type=Path, help="LoRA adapter directory (optional)")
+    parser.add_argument(
+        "--policy-dir",
+        type=Path,
+        default=None,
+        help="base flux-3-action-so101 directory override (for offline Uni-Server paths)",
+    )
+    parser.add_argument(
+        "--encoders-dir",
+        type=Path,
+        default=None,
+        help="base flux-3-action-base directory override (for offline Uni-Server paths)",
+    )
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
     parser.add_argument(
         "--pi05", type=Path, help="PI0.5 pretrained_model directory (serves Pi0.5 instead of FLUX 3 Action)"
@@ -517,7 +529,12 @@ def main():
     else:
 
         def load_model():
-            return Flux3Model(args.adapter, args.text_encoder_on_cpu)
+            return Flux3Model(
+                args.adapter,
+                args.text_encoder_on_cpu,
+                policy_dir=args.policy_dir,
+                encoders_dir=args.encoders_dir,
+            )
 
     api_token = args.api_token if args.api_token is not None else os.environ.get("NEXARM_API_TOKEN")
     uvicorn.run(create_app(load_model, api_token=api_token), host="127.0.0.1", port=args.port)
