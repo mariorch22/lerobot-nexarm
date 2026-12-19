@@ -649,22 +649,56 @@ def load_follower(config_path: Path):
 
 def wait_stable_state(
     robot,
-    arm_jump: float,
-    gripper_jump: float,
+    arm_jump: float = 2.0,
+    gripper_jump: float = 5.0,
     *,
-    max_reads: int = 6,
+    timeout_s: float = 5.0,
     delay_s: float = 0.05,
-) -> None:
-    """Discard stale startup reads until two consecutive observations agree within jump limits."""
+    max_reads: int | None = None,
+) -> list[float]:
+    """Discard stale startup reads until two consecutive observations agree within tolerance.
+
+    Returns the settled state vector or raises ``RuntimeError`` if the arm does not come to rest
+    before ``timeout_s`` (or ``max_reads`` if given).
+    """
+    if timeout_s <= 0 or not math.isfinite(timeout_s):
+        raise ValueError(f"timeout_s must be positive and finite, got {timeout_s}")
+    if max_reads is not None and max_reads < 2:
+        raise ValueError(f"max_reads must be >= 2, got {max_reads}")
+
+    start = time.monotonic()
+    deadline = start + timeout_s
     previous: list[float] | None = None
-    for _ in range(max_reads):
+    last_reason = "only one read completed"
+    reads = 0
+
+    while True:
         obs = robot.get_observation()
         current = [float(obs[key]) for key in KEYS]
-        if previous is not None and jump(previous, current, arm_jump, gripper_jump) is None:
-            return
-        previous = current
+        reads += 1
+        if not all(math.isfinite(v) for v in current):
+            last_reason = "non-finite joint values"
+            previous = None
+        elif previous is not None:
+            reason = jump(previous, current, arm_jump, gripper_jump)
+            if reason is None:
+                return current
+            last_reason = reason
+            previous = current
+        else:
+            previous = current
+
+        if (max_reads is not None and reads >= max_reads) or time.monotonic() >= deadline:
+            elapsed = time.monotonic() - start
+            raise RuntimeError(
+                f"arm did not stabilize within {elapsed:.2f} s ({reads} reads; "
+                f"tol arm={arm_jump:g} deg, gripper={gripper_jump:g}; last delta: {last_reason})"
+            )
         if delay_s > 0:
-            time.sleep(delay_s)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                continue
+            time.sleep(min(delay_s, remaining))
 
 
 def main():
@@ -746,6 +780,24 @@ def main():
         default=False,
         help="send images only for /health['image_indices'] (opt-in; verify GPU parity script first)",
     )
+    parser.add_argument(
+        "--stable-timeout",
+        type=float,
+        default=5.0,
+        help="seconds to wait for the real arm to settle before plan 1 (default 5)",
+    )
+    parser.add_argument(
+        "--stable-arm-tol",
+        type=float,
+        default=2.0,
+        help="max degrees between consecutive startup reads to consider the arm at rest (default 2)",
+    )
+    parser.add_argument(
+        "--stable-gripper-tol",
+        type=float,
+        default=5.0,
+        help="max gripper points between consecutive startup reads to consider the gripper at rest (default 5)",
+    )
     args = parser.parse_args()
     if (args.config is not None) + args.fake_robot + (args.sim is not None) != 1:
         parser.error("give exactly one of --config, --fake-robot or --sim")
@@ -757,7 +809,17 @@ def main():
         parser.error("--prefetch-steps must be >= 0")
     if args.blend_steps < 0:
         parser.error("--blend-steps must be >= 0")
-    for arg in ("duration", "timeout", "arm_jump", "gripper_jump", "max_arm_travel", "max_plans"):
+    for arg in (
+        "duration",
+        "timeout",
+        "arm_jump",
+        "gripper_jump",
+        "max_arm_travel",
+        "max_plans",
+        "stable_timeout",
+        "stable_arm_tol",
+        "stable_gripper_tol",
+    ):
         value = getattr(args, arg)
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f"--{arg.replace('_', '-')} must be positive and finite")
@@ -842,7 +904,23 @@ def main():
     robot.connect()  # the real follower switches torque on and holds its position, also in dry-run
     try:
         if args.config is not None:
-            wait_stable_state(robot, args.arm_jump, args.gripper_jump)
+            try:
+                wait_stable_state(
+                    robot,
+                    args.stable_arm_tol,
+                    args.stable_gripper_tol,
+                    timeout_s=args.stable_timeout,
+                )
+            except RuntimeError as exc:
+                client.log(
+                    time=time.time(),
+                    phase="startup_unstable",
+                    executed=False,
+                    sent_commands=0,
+                    error=str(exc),
+                )
+                print(f"Stopped: {exc}", flush=True)
+                raise SystemExit(1) from exc
         print("Stopped:", client.run(args.duration, max_plans=args.max_plans))
     except KeyboardInterrupt:
         print("Stopped: Ctrl+C")

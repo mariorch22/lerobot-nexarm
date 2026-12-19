@@ -616,8 +616,95 @@ def test_wait_stable_state_discards_stale_first_read():
             pan = -56.7 if reads == 1 else -15.0
             return dict(zip(client.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
 
-    client.wait_stable_state(FlakyStartupRobot(), arm_jump=15.0, gripper_jump=30.0, delay_s=0.0)
+    settled = client.wait_stable_state(FlakyStartupRobot(), arm_jump=15.0, gripper_jump=30.0, delay_s=0.0)
     assert reads == 3
+    assert settled == [-15.0, 0.0, 0.0, 0.0, 0.0, 50.0]
+
+
+def test_wait_stable_state_raises_when_moving_and_succeeds_after_settling():
+    step = 0
+
+    class MovingRobot:
+        def get_observation(self):
+            nonlocal step
+            step += 1
+            return dict(zip(client.KEYS, [step * 10.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+
+    with pytest.raises(RuntimeError, match="arm did not stabilize"):
+        client.wait_stable_state(
+            MovingRobot(), arm_jump=2.0, gripper_jump=5.0, timeout_s=0.5, delay_s=0.0, max_reads=5
+        )
+
+    reads = 0
+
+    class SettlingRobot:
+        def get_observation(self):
+            nonlocal reads
+            reads += 1
+            pan = reads * 10.0 if reads <= 3 else 30.0
+            return dict(zip(client.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+
+    settled = client.wait_stable_state(
+        SettlingRobot(), arm_jump=2.0, gripper_jump=5.0, timeout_s=1.0, delay_s=0.0
+    )
+    assert reads == 4
+    assert settled[0] == 30.0
+
+
+def test_main_exits_1_and_logs_startup_unstable_without_calling_predict(monkeypatch, tmp_path):
+    disconnected = []
+    predict_calls = []
+    read_n = 0
+
+    class UnstableRobot:
+        def connect(self):
+            pass
+
+        def disconnect(self):
+            disconnected.append(True)
+
+        def get_observation(self):
+            nonlocal read_n
+            read_n += 1
+            return dict(zip(client.KEYS, [read_n * 25.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+
+    def fake_http_predict(url, timeout, **kw):
+        def _fn(task, frames):
+            predict_calls.append(1)
+            return {"commands": [[0.0] * 6] * 32, "seconds": 0.0}
+
+        return _fn
+
+    log_path = tmp_path / "unstable.jsonl"
+    monkeypatch.setattr(client, "require_ready", lambda url, timeout, **kw: {"status": "ready", "n_obs_steps": 8, "n_action_steps": 32})
+    monkeypatch.setattr(client, "load_follower", lambda path: UnstableRobot())
+    monkeypatch.setattr(client, "http_predict", fake_http_predict)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "client.py",
+            "--task",
+            "test",
+            "--config",
+            "robot.yaml",
+            "--stable-timeout",
+            "0.05",
+            "--stable-arm-tol",
+            "2.0",
+            "--log",
+            str(log_path),
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        client.main()
+    assert exc_info.value.code == 1
+    assert predict_calls == []
+    assert disconnected == [True]
+    entries = [json.loads(line) for line in log_path.read_text().splitlines()]
+    assert entries[-1]["phase"] == "startup_unstable"
+    assert entries[-1]["executed"] is False
+    assert entries[-1]["sent_commands"] == 0
 
 
 def test_blend_commands_ramps_smoothly_from_tail_to_new_plan():
