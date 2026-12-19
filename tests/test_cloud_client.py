@@ -427,6 +427,8 @@ def test_resolve_policy_settings_auto_negotiates_and_respects_overrides():
 
 def test_http_predict_and_require_ready_send_bearer_token(monkeypatch):
     import io
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     seen = []
 
@@ -445,18 +447,46 @@ def test_http_predict_and_require_ready_send_bearer_token(monkeypatch):
 
     def fake_urlopen(req, timeout=None):
         seen.append((req.full_url, dict(req.header_items())))
-        if req.full_url.endswith("/health"):
-            return FakeResponse({"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32})
-        return FakeResponse({"commands": [[0.0] * 6] * 32, "seconds": 0.1})
+        return FakeResponse({"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32})
 
     monkeypatch.setattr(client.urllib.request, "urlopen", fake_urlopen)
     health = client.require_ready("https://demo.modal.run", 10.0, auth_token="secret123")
     assert health["status"] == "ready"
-    predict = client.http_predict("https://demo.modal.run", 10.0, auth_token="secret123")
-    out = predict("move block", [{"image_scene": "a", "image_wrist": "b", "state": [0.0] * 6}])
-    assert len(out["commands"]) == 32
     assert seen[0][1].get("Authorization") == "Bearer secret123"
-    assert seen[1][1].get("Authorization") == "Bearer secret123"
+
+    auth_seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            length = int(self.headers["Content-Length"])
+            self.rfile.read(length)
+            auth_seen.append(self.headers.get("Authorization"))
+            body = json.dumps({"commands": [[0.0] * 6] * 32, "seconds": 0.1}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        predict = client.http_predict(f"http://127.0.0.1:{srv.server_port}", 5.0, auth_token="secret123")
+        try:
+            out = predict("move block", [{"image_scene": "a", "image_wrist": "b", "state": [0.0] * 6}])
+            assert len(out["commands"]) == 32
+        finally:
+            predict.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert auth_seen == ["Bearer secret123"]
 
 
 def test_cli_auto_negotiates_from_health_and_uses_env_auth_token(monkeypatch, tmp_path):
@@ -717,3 +747,98 @@ def test_reduce_payload_encodes_only_snapshots_lazily_and_keeps_all_states(monke
     full_size = len(client.encode_request_body("test", encoded_full))
     reduced_size = len(client.encode_request_body("test", encoded_8))
     assert reduced_size < full_size * 0.4
+
+
+def test_http_predict_keep_alive_reconnect_timeout_and_http_error():
+    import threading
+    import urllib.error
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    lock = threading.Lock()
+    client_addrs = []
+    call_count = 0
+    mode = {"action": "keepalive"}
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            nonlocal call_count
+            length = int(self.headers["Content-Length"])
+            self.rfile.read(length)
+            with lock:
+                call_count += 1
+                n = call_count
+                client_addrs.append(self.client_address)
+                action = mode["action"]
+            if action == "drop_without_header" and n == 1:
+                body = json.dumps({"commands": [[1.0] * 6], "seconds": 0.0}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.close_connection = True
+                return
+            if action == "sleep":
+                time.sleep(0.35)
+                return
+            if action == "unauth":
+                body = json.dumps({"detail": "nope"}).encode()
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = json.dumps({"commands": [[float(n)] * 6], "seconds": 0.0}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    frame = [{"image_scene": "a", "image_wrist": "b", "state": [0.0] * 6}]
+    try:
+        # 1) 4 sequential calls reuse exactly 1 TCP connection.
+        predict = client.http_predict(f"http://127.0.0.1:{srv.server_port}", timeout=0.15)
+        try:
+            for _ in range(4):
+                predict("t", frame)
+            assert len(set(client_addrs)) == 1
+
+            # 2) Server closes connection unexpectedly -> next call reconnects transparently.
+            client_addrs.clear()
+            call_count = 0
+            mode["action"] = "drop_without_header"
+            assert predict("t", frame)["commands"][0][0] == 1.0
+            mode["action"] = "keepalive"
+            assert predict("t", frame)["commands"][0][0] == 2.0
+            assert len(set(client_addrs)) == 2
+
+            # 3) Timeout raises immediately (no retry), closes socket, next call works.
+            call_count = 0
+            mode["action"] = "sleep"
+            with pytest.raises(TimeoutError):
+                predict("t", frame)
+            assert call_count == 1
+            mode["action"] = "keepalive"
+            assert predict("t", frame)["commands"][0][0] == 2.0
+
+            # 4) Non-2xx raises HTTPError (OSError subclass) with status code.
+            mode["action"] = "unauth"
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                predict("t", frame)
+            assert exc_info.value.code == 401
+        finally:
+            predict.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()

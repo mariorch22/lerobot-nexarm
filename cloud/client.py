@@ -17,10 +17,16 @@ import argparse
 import base64
 import collections
 from concurrent.futures import ThreadPoolExecutor
+import http.client
+import io
 import json
 import math
 import os
+import ssl
+import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -193,16 +199,103 @@ def resolve_image_indices(health: dict | None, history: int) -> list[int] | None
     return None
 
 
+_RECONNECT_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.CannotSendRequest,
+    http.client.ResponseNotReady,
+    http.client.BadStatusLine,
+    ConnectionResetError,
+    BrokenPipeError,
+    ConnectionAbortedError,
+)
+
+
+class PersistentHTTPClient:
+    """Thread-safe HTTP/1.1 keep-alive JSON client built on stdlib ``http.client``."""
+
+    def __init__(self, url: str, timeout: float):
+        parsed = urllib.parse.urlsplit(url.rstrip("/"))
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"unsupported server URL: {url!r}")
+        self.url = url.rstrip("/")
+        self.scheme = parsed.scheme
+        self.host = parsed.hostname
+        self.port = parsed.port
+        self.base_path = parsed.path.rstrip("/")
+        self.timeout = timeout
+        self._ssl_context = ssl.create_default_context() if self.scheme == "https" else None
+        self._conn: http.client.HTTPConnection | None = None
+        self._lock = threading.Lock()
+
+    def _new_connection(self) -> http.client.HTTPConnection:
+        if self.scheme == "https":
+            return http.client.HTTPSConnection(
+                self.host, self.port, timeout=self.timeout, context=self._ssl_context
+            )
+        return http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+    def _close_locked(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except OSError:
+                pass
+            self._conn = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def post_json(self, path: str, body: bytes, headers: dict[str, str]) -> dict:
+        target = f"{self.base_path}{path}"
+        req_headers = {"Connection": "keep-alive", **headers}
+        with self._lock:
+            for attempt in range(2):
+                reused = self._conn is not None
+                if not reused:
+                    self._conn = self._new_connection()
+                conn = self._conn
+                try:
+                    conn.request("POST", target, body=body, headers=req_headers)
+                    response = conn.getresponse()
+                    raw = response.read()  # drain completely so the socket can be reused
+                except TimeoutError:
+                    self._close_locked()
+                    raise
+                except _RECONNECT_ERRORS:
+                    self._close_locked()
+                    if attempt == 0 and reused:
+                        continue
+                    raise
+                except OSError:
+                    self._close_locked()
+                    raise
+
+                conn_header = (response.getheader("Connection") or "").lower()
+                if response.will_close or "close" in conn_header:
+                    self._close_locked()
+                if not (200 <= response.status < 300):
+                    raise urllib.error.HTTPError(
+                        f"{self.url}{path}",
+                        response.status,
+                        response.reason,
+                        response.headers,
+                        io.BytesIO(raw),
+                    )
+                return json.loads(raw)
+        raise RuntimeError("unreachable")
+
+
 def http_predict(url: str, timeout: float, *, auth_token: str | None = None):
-    """Return predict(task, frames) -> response dict for a running server."""
+    """Return predict(task, frames) -> response dict using a persistent HTTP/1.1 connection."""
+    conn = PersistentHTTPClient(url, timeout)
     headers = {"Content-Type": "application/json", **_auth_headers(auth_token)}
 
     def predict(task: str, frames: list[dict]) -> dict:
         body = encode_request_body(task, frames)
-        request = urllib.request.Request(f"{url}/predict", body, headers)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.load(response)
+        return conn.post_json("/predict", body, headers)
 
+    predict.close = conn.close  # type: ignore[attr-defined]
     return predict
 
 
@@ -724,9 +817,10 @@ def main():
         use_degrees = getattr(getattr(robot, "config", None), "use_degrees", True)
         mapping = load_so101_mapping(args.so101_mapping, calibration_path=cal_path, use_degrees=use_degrees)
     args.log.parent.mkdir(parents=True, exist_ok=True)
+    predict_fn = http_predict(url, args.timeout, **auth_kw)
     client = Client(
         robot,
-        http_predict(url, args.timeout, **auth_kw),
+        predict_fn,
         args.task,
         execute=args.execute,
         arm_jump=args.arm_jump,
@@ -753,6 +847,8 @@ def main():
     except KeyboardInterrupt:
         print("Stopped: Ctrl+C")
     finally:
+        if close_predict := getattr(predict_fn, "close", None):
+            close_predict()
         robot.disconnect()  # the arm keeps holding its position (disable_torque_on_disconnect: false)
 
 
