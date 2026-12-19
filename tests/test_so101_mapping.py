@@ -385,3 +385,34 @@ def test_local_nexarm_chess_v2_so101_matches_step4():
         for ch, fi in pairs:
             vid = v2_so101 / f"videos/observation.images.{cam}/chunk-{ch:03d}/file-{fi:03d}.mp4"
             assert vid.is_file() and not vid.is_symlink()
+
+
+def test_so101_mapping_v2_only_scales_gripper_and_keeps_arm_joints_identical():
+    v1_path = ROOT / "calib" / "nexarm_to_so101.json"
+    v2_path = ROOT / "calib" / "nexarm_to_so101_v2.json"
+    v1_data = json.loads(v1_path.read_text(encoding="utf-8"))
+    v2_data = json.loads(v2_path.read_text(encoding="utf-8"))
+
+    # All 5 arm joints must be bit-identical JSON dicts.
+    for joint in EXPECTED_JOINTS[:5]:
+        assert v2_data["joints"][joint] == v1_data["joints"][joint], f"arm joint {joint} changed!"
+
+    # Gripper must be q_so101 = 0.4 * (100 - q_nexarm).
+    g2 = v2_data["joints"]["gripper"]
+    assert g2["s"] == -1
+    assert g2["k"] == 0.4
+    assert g2["o"] == 40.0
+    assert g2["nexarm_limits"] == [0.0, 100.0]
+
+    m1 = mapping_mod.load_so101_mapping(v1_path)
+    m2 = mapping_mod.load_so101_mapping(v2_path)
+    for joint in EXPECTED_JOINTS[:5]:
+        assert m2.transforms[joint] == m1.transforms[joint]
+    for q_nex in (0.0, 12.5, 50.0, 78.27, 100.0):
+        expected = 0.4 * (100.0 - q_nex)
+        assert m2.forward_value("gripper", q_nex) == pytest.approx(expected)
+        assert m2.forward_value("gripper", q_nex) == pytest.approx(0.4 * m1.forward_value("gripper", q_nex))
+        assert m2.inverse_value("gripper", expected, clamp=True) == pytest.approx(q_nex)
+    # Clamping bounds still map to [0, 100] NexArm.
+    assert m2.inverse_value("gripper", -5.0, clamp=True) == pytest.approx(100.0)
+    assert m2.inverse_value("gripper", 50.0, clamp=True) == pytest.approx(0.0)
