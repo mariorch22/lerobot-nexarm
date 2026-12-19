@@ -232,3 +232,26 @@ def test_benchmark_predict_autodetects_resize_handles_missing_indices_and_https_
     assert seen_resize == [False]  # pi05 autodetect
     assert summary["resize"] is False
     assert summary["image_indices"] == [0, 1, 2]  # never null when server omits image_indices
+
+
+def test_train_f3a_slurm_configuration_and_guards():
+    text = (ROOT / "scripts" / "train_f3a_slurm.sh").read_text(encoding="utf-8")
+    assert text.startswith("#!/usr/bin/env bash")
+    assert "#SBATCH --gres=gpu:1" in text
+    assert "#SBATCH --mem=48G" in text
+    assert "#SBATCH --requeue" in text
+    assert "export HF_HUB_OFFLINE=1" in text
+    assert "AUG_CROP_FRACTION = 0.95" in text
+    assert "AUG_BRIGHTNESS = 0.3" in text
+    assert "--policy.augment=true" in text
+    assert "--dataset.eval_split=0.0" in text
+    assert "BASE_UPDATES=\"${BASE_UPDATES:-16585}\"" in text
+    assert "STEPS=$(( BASE_UPDATES * GRAD_ACCUM ))" in text
+    assert "SAVE_FREQ=\"${SAVE_FREQ:-1000}\"" in text
+    assert "checkpoints/last/pretrained_model/train_config.json" in text
+    assert "--resume=true" in text
+    assert 'DATASET_REV}" == "latest"' in text
+    assert "SMOKE" in text
+    assert "sinfo" in text
+    assert "scp -r" in text
+    assert "/data/raachmario/" in text
