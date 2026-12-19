@@ -1020,3 +1020,32 @@ def test_http_predict_keep_alive_reconnect_timeout_and_http_error():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_inference_yamls_match_record_camera_settings():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    fields = ("index_or_path", "width", "height", "fps", "fourcc")
+    record = yaml.safe_load((root / "examples/nexarm/record.yaml").read_text(encoding="utf-8"))
+    ref_cams = record["robot"]["cameras"]
+    assert set(ref_cams) >= {"scene", "wrist"}
+
+    candidates = [root / "examples/nexarm/inference.yaml"]
+    for optional in (
+        root / "outputs/inference_lora_real.yaml",
+        root / "outputs/lab13/inference_act_lab13.yaml",
+    ):
+        if optional.is_file():
+            candidates.append(optional)
+
+    for path in candidates:
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+        cams = cfg["robot"]["cameras"]
+        for name in ("scene", "wrist"):
+            assert name in cams, f"{path}: missing camera '{name}'"
+            for field in fields:
+                assert cams[name].get(field) == ref_cams[name].get(field), (
+                    f"{path}: {name}.{field} ({cams[name].get(field)!r}) != "
+                    f"record.yaml ({ref_cams[name].get(field)!r})"
+                )
