@@ -1031,13 +1031,13 @@ def test_inference_yamls_match_record_camera_settings():
     ref_cams = record["robot"]["cameras"]
     assert set(ref_cams) >= {"scene", "wrist"}
 
-    candidates = [root / "examples/nexarm/inference.yaml"]
-    for optional in (
-        root / "outputs/inference_lora_real.yaml",
-        root / "outputs/lab13/inference_act_lab13.yaml",
-    ):
-        if optional.is_file():
-            candidates.append(optional)
+    candidates = [
+        root / "examples/nexarm/inference.yaml",
+        root / "examples/nexarm/inference_f3a_live.yaml",
+    ]
+    optional = root / "outputs/lab13/inference_act_lab13.yaml"
+    if optional.is_file():
+        candidates.append(optional)
 
     for path in candidates:
         cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -1121,3 +1121,48 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
     with pytest.raises(SystemExit) as exc_info:
         client.main()
     assert exc_info.value.code == 2
+
+    # 4) Without --fake-robot/--sim/--config, --eval-preset defaults to examples/nexarm/inference_f3a_live.yaml.
+    loaded_configs: list[Path] = []
+
+    class DummyRobot:
+        def connect(self):
+            pass
+
+        def disconnect(self):
+            pass
+
+        def get_observation(self):
+            return {
+                **dict(zip(client.KEYS, [0.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True)),
+                "scene": np.zeros((48, 64, 3), dtype=np.uint8),
+                "wrist": np.zeros((48, 64, 3), dtype=np.uint8),
+            }
+
+    monkeypatch.setattr(
+        client,
+        "require_ready",
+        lambda url, timeout, **kw: {
+            "status": "ready",
+            "model": "mock",
+            "policy_type": "flux3",
+            "n_obs_steps": 8,
+            "n_action_steps": 32,
+        },
+    )
+    monkeypatch.setattr(
+        client,
+        "load_follower",
+        lambda path: (loaded_configs.append(path) or DummyRobot()),
+    )
+    monkeypatch.setattr(client, "wait_stable_state", lambda *a, **kw: [0.0, 0.0, 0.0, 0.0, 0.0, 50.0])
+    default_cfg_log = tmp_path / "preset_default_cfg.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["client.py", "--eval-preset", "--task", "pick up pawn", "--max-plans", "1", "--log", str(default_cfg_log)],
+    )
+    client.main()
+    assert loaded_configs == [Path("examples/nexarm/inference_f3a_live.yaml")]
+    default_header = json.loads(default_cfg_log.read_text(encoding="utf-8").splitlines()[0])
+    assert default_header["config_path"] == str(Path("examples/nexarm/inference_f3a_live.yaml"))

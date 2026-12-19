@@ -13,8 +13,9 @@ while recording every tick -> repeat with the last 8 ticks as history. While the
 planning, no command is sent and the arm holds its position.
 
 Use --eval-preset for reproducible live evaluations (locks prefetch_steps=0, blend_steps=0,
-plan_steps=32, arm_jump=15.0, gripper_jump=30.0, and requires --so101-mapping defaulting to
-calib/nexarm_to_so101.json).
+plan_steps=32, arm_jump=15.0, gripper_jump=30.0, defaults --config to
+examples/nexarm/inference_f3a_live.yaml when no robot mode is given, and requires
+--so101-mapping defaulting to calib/nexarm_to_so101.json).
 """
 
 import argparse
@@ -48,6 +49,7 @@ HISTORY = 8  # consecutive control ticks the SO-101 checkpoint is conditioned on
 PLAN_STEPS = 32
 IMAGE_HW = (256, 256)  # per-camera cell in Flux3Config(camera_layout="side_by_side", canvas_hw=(256, 512))
 DEFAULT_TIMEOUT = 30.0
+EVAL_PRESET_CONFIG = Path("examples/nexarm/inference_f3a_live.yaml")
 EVAL_PRESET_MAPPING = Path("calib/nexarm_to_so101.json")
 EVAL_PRESET_VALUES = {
     "prefetch_steps": 0,
@@ -871,7 +873,8 @@ def main():
         default=False,
         help=(
             "lock standardized eval settings: prefetch=0, blend=0, plan_steps=32, "
-            "arm_jump=15, gripper_jump=30, mapping=calib/nexarm_to_so101.json"
+            "arm_jump=15, gripper_jump=30, config=examples/nexarm/inference_f3a_live.yaml "
+            "(if no robot mode given), mapping=calib/nexarm_to_so101.json"
         ),
     )
     parser.add_argument(
@@ -899,6 +902,8 @@ def main():
         help="max gripper points between consecutive startup reads to consider the gripper at rest (default 5)",
     )
     args = parser.parse_args()
+    if args.eval_preset and args.config is None and not args.fake_robot and args.sim is None:
+        args.config = EVAL_PRESET_CONFIG
     if (args.config is not None) + args.fake_robot + (args.sim is not None) != 1:
         parser.error("give exactly one of --config, --fake-robot or --sim")
     if args.eval_preset:

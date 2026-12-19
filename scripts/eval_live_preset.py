@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--task", required=True, help="English task instruction")
     parser.add_argument("--url", default="http://127.0.0.1:8000")
-    parser.add_argument("--config", type=Path, default=Path("examples/nexarm/inference.yaml"))
+    parser.add_argument("--config", type=Path, default=Path("examples/nexarm/inference_f3a_live.yaml"))
     parser.add_argument("--so101-mapping", type=Path, default=Path("calib/nexarm_to_so101.json"))
     parser.add_argument("--duration", type=float, default=30.0)
     parser.add_argument("--max-plans", type=int, default=None)
