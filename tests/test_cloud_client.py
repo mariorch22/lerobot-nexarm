@@ -1049,3 +1049,75 @@ def test_inference_yamls_match_record_camera_settings():
                     f"{path}: {name}.{field} ({cams[name].get(field)!r}) != "
                     f"record.yaml ({ref_cams[name].get(field)!r})"
                 )
+
+
+def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monkeypatch, tmp_path):
+    mapping_path = tmp_path / "map.json"
+    mapping_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(client, "EVAL_PRESET_MAPPING", mapping_path)
+    monkeypatch.setattr(client, "load_so101_mapping", lambda path, **kw: None)
+    monkeypatch.setattr(
+        client,
+        "probe_health",
+        lambda url, timeout, **kw: {
+            "status": "ready",
+            "model": "mock",
+            "policy_type": "flux3",
+            "n_obs_steps": 8,
+            "n_action_steps": 20,
+        },
+    )
+    monkeypatch.setattr(
+        client,
+        "http_predict",
+        lambda url, timeout, **kw: (lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}),
+    )
+    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+
+    # 1) Happy path: locks preset values and logs eval_preset=True.
+    log_path = tmp_path / "preset.jsonl"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "client.py",
+            "--eval-preset",
+            "--task",
+            "pick up pawn",
+            "--fake-robot",
+            "--max-plans",
+            "1",
+            "--log",
+            str(log_path),
+        ],
+    )
+    client.main()
+    header = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+    assert header["eval_preset"] is True
+    assert header["cli"]["prefetch_steps"] == 0
+    assert header["cli"]["blend_steps"] == 0
+    assert header["cli"]["plan_steps"] == 32
+    assert header["cli"]["arm_jump"] == 15.0
+    assert header["cli"]["gripper_jump"] == 30.0
+    assert header["cli"]["so101_mapping"] == str(mapping_path)
+
+    # 2) Conflicting flag rejected.
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["client.py", "--eval-preset", "--prefetch-steps", "4", "--task", "t", "--fake-robot"],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        client.main()
+    assert exc_info.value.code == 2
+
+    # 3) Missing mapping rejected.
+    missing = tmp_path / "does_not_exist.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["client.py", "--eval-preset", "--so101-mapping", str(missing), "--task", "t", "--fake-robot"],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        client.main()
+    assert exc_info.value.code == 2

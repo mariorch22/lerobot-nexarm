@@ -11,6 +11,10 @@ Without --execute nothing is sent to the arm: plans are only requested, checked 
 Loop: observe -> ask the server for 32 commands -> check the plan -> send it at 30 Hz
 while recording every tick -> repeat with the last 8 ticks as history. While the server is
 planning, no command is sent and the arm holds its position.
+
+Use --eval-preset for reproducible live evaluations (locks prefetch_steps=0, blend_steps=0,
+plan_steps=32, arm_jump=15.0, gripper_jump=30.0, and requires --so101-mapping defaulting to
+calib/nexarm_to_so101.json).
 """
 
 import argparse
@@ -44,6 +48,14 @@ HISTORY = 8  # consecutive control ticks the SO-101 checkpoint is conditioned on
 PLAN_STEPS = 32
 IMAGE_HW = (256, 256)  # per-camera cell in Flux3Config(camera_layout="side_by_side", canvas_hw=(256, 512))
 DEFAULT_TIMEOUT = 30.0
+EVAL_PRESET_MAPPING = Path("calib/nexarm_to_so101.json")
+EVAL_PRESET_VALUES = {
+    "prefetch_steps": 0,
+    "blend_steps": 0,
+    "plan_steps": 32,
+    "arm_jump": 15.0,
+    "gripper_jump": 30.0,
+}
 
 
 def resize_for_flux3(rgb: np.ndarray, size: tuple[int, int] = IMAGE_HW) -> np.ndarray:
@@ -694,11 +706,13 @@ def build_run_header(
     stable_timeout: float,
     stable_arm_tol: float,
     stable_gripper_tol: float,
+    eval_preset: bool = False,
 ) -> dict:
     """Build the single per-run provenance record written to the client JSONL log."""
     return {
         "type": "run_header",
         "time": time.time(),
+        "eval_preset": bool(eval_preset),
         "health": health if isinstance(health, dict) else None,
         "robot_mode": robot_mode,
         "config_path": str(config_path) if config_path is not None else None,
@@ -794,8 +808,8 @@ def main():
         default=DEFAULT_TIMEOUT,
         help=f"seconds to wait for a plan (default {DEFAULT_TIMEOUT:g})",
     )
-    parser.add_argument("--arm-jump", type=float, default=15.0, help="degrees per command (default 15)")
-    parser.add_argument("--gripper-jump", type=float, default=30.0, help="points per command (default 30)")
+    parser.add_argument("--arm-jump", type=float, default=None, help="degrees per command (default 15)")
+    parser.add_argument("--gripper-jump", type=float, default=None, help="points per command (default 30)")
     parser.add_argument("--max-arm-travel", type=float, help="maximum degrees per joint from plan start")
     parser.add_argument("--max-plans", type=int, help="stop after this many plans")
     parser.add_argument("--log", type=Path, default=Path("outputs/cloud_client.jsonl"))
@@ -842,14 +856,23 @@ def main():
     parser.add_argument(
         "--prefetch-steps",
         type=int,
-        default=0,
+        default=None,
         help="request next plan N steps before chunk end to remove stop-and-go (0=off; e.g. 6 for 24 steps)",
     )
     parser.add_argument(
         "--blend-steps",
         type=int,
-        default=0,
+        default=None,
         help="smoothly blend N overlap steps between consecutive plans (0=off; e.g. 4 with --prefetch-steps 6)",
+    )
+    parser.add_argument(
+        "--eval-preset",
+        action="store_true",
+        default=False,
+        help=(
+            "lock standardized eval settings: prefetch=0, blend=0, plan_steps=32, "
+            "arm_jump=15, gripper_jump=30, mapping=calib/nexarm_to_so101.json"
+        ),
     )
     parser.add_argument(
         "--reduce-payload",
@@ -878,6 +901,27 @@ def main():
     args = parser.parse_args()
     if (args.config is not None) + args.fake_robot + (args.sim is not None) != 1:
         parser.error("give exactly one of --config, --fake-robot or --sim")
+    if args.eval_preset:
+        for field, expected in EVAL_PRESET_VALUES.items():
+            given = getattr(args, field)
+            if given is not None and given != expected:
+                parser.error(
+                    f"--eval-preset conflicts with --{field.replace('_', '-')}={given} (requires {expected})"
+                )
+            setattr(args, field, expected)
+        if args.so101_mapping is None:
+            args.so101_mapping = EVAL_PRESET_MAPPING
+        if not args.so101_mapping.is_file():
+            parser.error(f"--eval-preset requires an existing mapping file: {args.so101_mapping}")
+    else:
+        if args.arm_jump is None:
+            args.arm_jump = 15.0
+        if args.gripper_jump is None:
+            args.gripper_jump = 30.0
+        if args.prefetch_steps is None:
+            args.prefetch_steps = 0
+        if args.blend_steps is None:
+            args.blend_steps = 0
     if args.history is not None and args.history < 1:
         parser.error("--history must be >= 1")
     if args.plan_steps is not None and args.plan_steps < 1:
@@ -998,6 +1042,7 @@ def main():
             stable_timeout=args.stable_timeout,
             stable_arm_tol=args.stable_arm_tol,
             stable_gripper_tol=args.stable_gripper_tol,
+            eval_preset=args.eval_preset,
         )
     )
     print(
