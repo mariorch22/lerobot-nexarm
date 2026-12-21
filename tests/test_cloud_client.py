@@ -657,6 +657,9 @@ def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path)
         "stable_timeout": 7.5,
         "stable_arm_tol": 1.5,
         "stable_gripper_tol": 4.0,
+        "anchor_guard": True,  # health reports flux3
+        "anchor_state_arm_limit": 35.0,
+        "anchor_state_gripper_limit": 70.0,
     }
 
 
@@ -1272,3 +1275,97 @@ def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatc
     assert exc_info.value.code == 1
     assert connected == []
     assert predict_calls == []
+
+
+class LaggingRobot(Robot):
+    """Follower whose measured elbow stays `lag` degrees behind the last command (like a real servo)."""
+
+    def __init__(self, lag: float):
+        super().__init__()
+        self.lag = lag
+
+    def send_action(self, action):
+        sent = super().send_action(action)
+        self.state[2] = float(action["elbow_flex.pos"]) - self.lag
+        return sent
+
+
+def anchored_plan(task, frames):
+    """Delta-style fake policy: continue from the last sent command (else the state) by +0.5 deg/step."""
+    anchor = frames[-1]["last_command"] or frames[-1]["state"]
+    return {"commands": [[v + 0.5 * (i + 1) for v in anchor[:5]] + [anchor[5]] for i in range(32)]}
+
+
+def test_lagging_follower_trips_the_state_anchored_guard_but_not_the_command_anchored_one():
+    reason = fast(LaggingRobot(lag=20.0), anchored_plan, execute=True).run(max_plans=3)
+    assert "elbow_flex" in reason and "(command 1)" in reason  # legacy: plan 2 rejected
+
+    robot = LaggingRobot(lag=20.0)
+    reason = fast(robot, anchored_plan, execute=True, anchor_guard=True).run(max_plans=3)
+    assert reason == "plan limit reached"
+    assert len(robot.sent) == 96
+    assert all(b[0] - a[0] == pytest.approx(0.5) for a, b in zip(robot.sent, robot.sent[1:], strict=False))
+
+
+def test_command_anchored_guard_still_rejects_real_problems(tmp_path):
+    reason = fast(LaggingRobot(lag=50.0), anchored_plan, execute=True, anchor_guard=True).run(max_plans=3)
+    assert "vs last sent command" in reason and "elbow_flex" in reason  # pose far from command
+
+    calls = []
+
+    def jumping_plan(task, frames):
+        calls.append(1)
+        plan = anchored_plan(task, frames)["commands"]
+        if len(calls) == 2:
+            plan = [[v + 20.0 for v in cmd[:5]] + [cmd[5]] for cmd in plan]
+        return {"commands": plan}
+
+    robot = Robot()
+    reason = fast(robot, jumping_plan, execute=True, anchor_guard=True).run(max_plans=3)
+    assert "shoulder_pan" in reason and "(command 1)" in reason and len(robot.sent) == 32
+
+    def far_from_pose(task, frames):
+        anchor = frames[-1]["last_command"] or frames[-1]["state"]
+        return {"commands": [anchor[:5] + [anchor[5] + 75.0]] * 32}
+
+    # A plan that continues the last command but ends up far from the measured pose is still refused.
+    robot = Robot()
+    loop = fast(robot, far_from_pose, execute=True, anchor_guard=True, gripper_jump=100.0)
+    loop.last_sent, loop.last_command = list(robot.state), list(robot.state)
+    assert "gripper" in (reason := loop.run(max_plans=1)) and "vs measured state" in reason
+    assert robot.sent == []
+
+
+def test_anchor_guard_is_inactive_in_dry_run_and_for_pi05_by_default():
+    reason = fast(LaggingRobot(lag=20.0), anchored_plan, anchor_guard=True).run(max_plans=2)
+    assert reason == "plan limit reached"  # dry-run never sends, so the legacy state guard applies
+    assert client.resolve_anchor_guard("auto", {"policy_type": "flux3"}) is True
+    assert client.resolve_anchor_guard("auto", {"policy_type": "pi05"}) is False
+    assert client.resolve_anchor_guard("auto", None) is False
+    assert client.resolve_anchor_guard("on", {"policy_type": "pi05"}) is True
+    assert client.resolve_anchor_guard("off", {"policy_type": "flux3"}) is False
+    assert client.Client(Robot(), anchored_plan, "t").anchor_guard is False
+
+
+@pytest.mark.parametrize(("policy_type", "expected"), [("flux3", True), ("pi05", False)])
+def test_cli_enables_anchor_guard_only_for_flux3(monkeypatch, tmp_path, policy_type, expected):
+    health = {"status": "ready", "model": "m", "policy_type": policy_type}
+    health.update(n_obs_steps=1, n_action_steps=32)
+    seen = {}
+    real_client = client.Client
+
+    def spy(*args, **kwargs):
+        seen["anchor_guard"] = kwargs["anchor_guard"]
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(client, "probe_health", lambda url, timeout, **kw: health)
+    monkeypatch.setattr(client, "http_predict", lambda url, timeout, **kw: anchored_plan)
+    monkeypatch.setattr(client, "Client", spy)
+    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+    log = tmp_path / "client.jsonl"
+    argv = ["client.py", "--task", "t", "--fake-robot", "--max-plans", "1", "--log", str(log)]
+    monkeypatch.setattr(sys, "argv", argv)
+    client.main()
+    assert seen["anchor_guard"] is expected
+    header = json.loads(log.read_text().splitlines()[0])
+    assert header["cli"]["anchor_guard"] is expected and header["cli"]["anchor_state_arm_limit"] == 35.0

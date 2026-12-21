@@ -12,6 +12,11 @@ Loop: observe -> ask the server for 32 commands -> check the plan -> send it at 
 while recording every tick -> repeat with the last 8 ticks as history. While the server is
 planning, no command is sent and the arm holds its position.
 
+Guards: every command may move a joint at most --arm-jump / --gripper-jump from the previous one.
+For FLUX 3 Action (delta actions, /health policy_type flux3) --anchor-guard auto checks a plan's
+first command and the pose after inference against the last sent command, because the follower
+lags behind its commands (up to ~25 deg at p99 in clean_v2); Pi0.5 keeps the measured-pose checks.
+
 Use --eval-preset for reproducible live evaluations (locks prefetch_steps=0, blend_steps=0,
 plan_steps=32, arm_jump=15.0, gripper_jump=30.0, defaults --config to
 examples/nexarm/inference_f3a_live.yaml when no robot mode is given, and requires
@@ -50,6 +55,11 @@ HISTORY = 8  # consecutive control ticks the SO-101 checkpoint is conditioned on
 PLAN_STEPS = 32
 IMAGE_HW = (256, 256)  # per-camera cell in Flux3Config(camera_layout="side_by_side", canvas_hw=(256, 512))
 DEFAULT_TIMEOUT = 30.0
+# Command-anchored guards (delta policies such as FLUX 3 Action, see Client.anchor_guard).
+# In clean_v2 the human command differs from the measured follower pose by up to p99 ~25 deg on
+# arm joints and ~47 NexArm gripper points (blocked grasp), p99.9 33..48 deg / ~69 points.
+ANCHOR_STATE_ARM_LIMIT = 35.0
+ANCHOR_STATE_GRIPPER_LIMIT = 70.0
 EVAL_PRESET_CONFIG = Path("examples/nexarm/inference_f3a_live.yaml")
 EVAL_PRESET_MAPPING = Path("calib/nexarm_to_so101.json")
 EVAL_PRESET_VALUES = {
@@ -205,6 +215,15 @@ def resolve_policy_settings(
         eff_resize = True
 
     return eff_history, eff_plan_steps, eff_resize
+
+
+def resolve_anchor_guard(mode: str, health: dict | None) -> bool:
+    """``auto`` enables command-anchored guards only for FLUX 3 Action (delta actions)."""
+    if mode == "on":
+        return True
+    if mode == "off":
+        return False
+    return isinstance(health, dict) and health.get("policy_type") == "flux3"
 
 
 def resolve_image_indices(health: dict | None, history: int) -> list[int] | None:
@@ -369,6 +388,9 @@ class Client:
         blend_steps: int = 0,
         reduce_payload: bool = False,
         image_indices: list[int] | None = None,
+        anchor_guard: bool = False,
+        anchor_state_arm_limit: float = ANCHOR_STATE_ARM_LIMIT,
+        anchor_state_gripper_limit: float = ANCHOR_STATE_GRIPPER_LIMIT,
     ):
         if (
             mapping is not None
@@ -412,6 +434,13 @@ class Client:
         self.image_indices = validated_indices
         self.frames = collections.deque(maxlen=history)  # the newest ticks, oldest first
         self.last_command = None  # what was really sent to the arm; stays None in dry-run
+        # Command-anchored guards: once a command was sent, check the next plan's start and the
+        # pose after inference against that command instead of against the lagging measured pose.
+        # Off for absolute policies (Pi0.5); the CLI switches it on for FLUX 3 Action (delta).
+        self.anchor_guard = bool(anchor_guard)
+        self.anchor_state_arm_limit = anchor_state_arm_limit
+        self.anchor_state_gripper_limit = anchor_state_gripper_limit
+        self.last_sent = None  # last command sent, NexArm units; None until the first send
 
     def observe(self) -> list[float]:
         """Read the arm and both cameras and remember this tick for the next plan.
@@ -460,10 +489,21 @@ class Client:
             with self.log_path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(entry) + "\n")
 
+    def _anchor(self) -> list[float] | None:
+        return self.last_sent if self.anchor_guard and self.last_sent is not None else None
+
     def plan_problem(self, state: list[float], commands: list[list[float]]) -> str | None:
         if not all(math.isfinite(value) for value in state):
             return "measured state contains non-finite joint values"
+        anchor = self._anchor()
         previous = state
+        if anchor is not None and commands:
+            # The plan continues the command stream; the follower legitimately lags behind it.
+            if problem := jump(
+                state, commands[0], self.anchor_state_arm_limit, self.anchor_state_gripper_limit
+            ):
+                return f"{problem} (command 1 vs measured state)"
+            previous = anchor
         for step, command in enumerate(commands, start=1):
             if problem := jump(previous, command, self.arm_jump, self.gripper_jump):
                 return f"{problem} (command {step})"
@@ -568,7 +608,16 @@ class Client:
                     return f"follower read failed before plan {plan} (0 commands sent): {exc}"
                 fresh_state = [float(observation[key]) for key in KEYS]
                 entry["pre_execute_state"] = fresh_state
-                if drift := jump(state, fresh_state, self.arm_jump, self.gripper_jump):
+                anchor = self._anchor()
+                if anchor is not None:
+                    # During inference the follower keeps converging to the last command.
+                    drift = jump(
+                        anchor, fresh_state, self.anchor_state_arm_limit, self.anchor_state_gripper_limit
+                    )
+                    drift = f"{drift} (vs last sent command)" if drift else None
+                else:
+                    drift = jump(state, fresh_state, self.arm_jump, self.gripper_jump)
+                if drift:
                     self.log(**entry, executed=False, sent_commands=0, phase="state_changed", error=drift)
                     return f"plan {plan} rejected: measured state changed during inference: {drift}"
                 state = fresh_state
@@ -611,6 +660,7 @@ class Client:
                         # The plugin clips to the calibrated range and returns what it really sent.
                         sent = self.robot.send_action(dict(zip(KEYS, command, strict=True)))
                         sent_nexarm = [float(sent[key]) for key in KEYS]
+                        self.last_sent = sent_nexarm
                         self.last_command = (
                             self.mapping.forward_vector(sent_nexarm)
                             if self.mapping is not None
@@ -773,6 +823,9 @@ def build_run_header(
     stable_gripper_tol: float,
     eval_preset: bool = False,
     so101_mapping_sha256: str | None = None,
+    anchor_guard: bool = False,
+    anchor_state_arm_limit: float | None = None,
+    anchor_state_gripper_limit: float | None = None,
 ) -> dict:
     """Build the single per-run provenance record written to the client JSONL log."""
     return {
@@ -801,6 +854,9 @@ def build_run_header(
             "stable_timeout": stable_timeout,
             "stable_arm_tol": stable_arm_tol,
             "stable_gripper_tol": stable_gripper_tol,
+            "anchor_guard": bool(anchor_guard),
+            "anchor_state_arm_limit": anchor_state_arm_limit,
+            "anchor_state_gripper_limit": anchor_state_gripper_limit,
         },
     }
 
@@ -966,6 +1022,33 @@ def main():
         default=5.0,
         help="max gripper points between consecutive startup reads to consider the gripper at rest (default 5)",
     )
+    parser.add_argument(
+        "--anchor-guard",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help=(
+            "check a plan's first command and the pose after inference against the last sent command "
+            "(auto: on for FLUX 3 Action, off for Pi0.5)"
+        ),
+    )
+    parser.add_argument(
+        "--anchor-state-arm-limit",
+        type=float,
+        default=ANCHOR_STATE_ARM_LIMIT,
+        help=(
+            "with the anchor guard: max degrees between command and measured pose "
+            f"(default {ANCHOR_STATE_ARM_LIMIT:g})"
+        ),
+    )
+    parser.add_argument(
+        "--anchor-state-gripper-limit",
+        type=float,
+        default=ANCHOR_STATE_GRIPPER_LIMIT,
+        help=(
+            "with the anchor guard: max gripper points between command and measured pose "
+            f"(default {ANCHOR_STATE_GRIPPER_LIMIT:g})"
+        ),
+    )
     args = parser.parse_args()
     if args.eval_preset and args.config is None and not args.fake_robot and args.sim is None:
         args.config = EVAL_PRESET_CONFIG
@@ -1010,6 +1093,8 @@ def main():
         "stable_timeout",
         "stable_arm_tol",
         "stable_gripper_tol",
+        "anchor_state_arm_limit",
+        "anchor_state_gripper_limit",
     ):
         value = getattr(args, arg)
         if value is not None and (not math.isfinite(value) or value <= 0):
@@ -1046,6 +1131,7 @@ def main():
         resize_images=args.resize_images,
     )
     image_indices = resolve_image_indices(health, history)
+    anchor_guard = resolve_anchor_guard(args.anchor_guard, health)
     if args.reduce_payload and image_indices is None:
         print(
             "Warning: --reduce-payload requested, but /health reported no image_indices; sending all images.",
@@ -1060,7 +1146,7 @@ def main():
         print(
             f"Server ready: {health.get('model')} "
             f"(policy={health.get('policy_type')}, history={history}, "
-            f"plan_steps={plan_steps}, resize={resize_images})",
+            f"plan_steps={plan_steps}, resize={resize_images}, anchor_guard={anchor_guard})",
             flush=True,
         )
 
@@ -1095,6 +1181,9 @@ def main():
         blend_steps=args.blend_steps,
         reduce_payload=args.reduce_payload,
         image_indices=image_indices,
+        anchor_guard=anchor_guard,
+        anchor_state_arm_limit=args.anchor_state_arm_limit,
+        anchor_state_gripper_limit=args.anchor_state_gripper_limit,
     )
     robot_mode = "real" if args.config is not None else ("sim" if args.sim is not None else "fake")
     client.log(
@@ -1121,6 +1210,9 @@ def main():
             stable_gripper_tol=args.stable_gripper_tol,
             eval_preset=args.eval_preset,
             so101_mapping_sha256=client_mapping_sha256,
+            anchor_guard=anchor_guard,
+            anchor_state_arm_limit=args.anchor_state_arm_limit,
+            anchor_state_gripper_limit=args.anchor_state_gripper_limit,
         )
     )
     print(
