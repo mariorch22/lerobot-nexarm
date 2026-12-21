@@ -1,4 +1,4 @@
-"""Tests for live-loop scripts (benchmark_predict.py and serve_f3a.slurm) without GPU/hardware."""
+"""Tests for live-loop scripts (benchmark, eval launcher, Slurm serve scripts) without GPU/hardware."""
 
 import importlib.util
 import json
@@ -147,6 +147,19 @@ def test_benchmark_predict_keep_alive_no_keep_alive_and_reduce_payload(tmp_path)
         srv.server_close()
 
 
+def test_serve_pi05_v4_slurm_uses_full_card_and_v1_mapping():
+    text = (ROOT / "scripts" / "serve_pi05_v4.slurm").read_text(encoding="utf-8")
+    assert text.startswith("#!/usr/bin/env bash") and "\r" not in text
+    directives = [line for line in text.splitlines() if line.startswith("#SBATCH")]
+    assert "#SBATCH --gres=gpu:l20:1" in directives
+    assert not any("shard" in line or "-p debug" in line for line in directives)
+    assert "export HF_HUB_OFFLINE=1" in text
+    assert "pi05_queenskiss_base_vision_v4/checkpoints/018000/pretrained_model" in text
+    assert "calib/nexarm_to_so101.json}" in text  # v1 default, never the v2 F3A mapping
+    assert "--so101-mapping" in text and "--pi05" in text
+    assert 'N_ACTION_STEPS="${N_ACTION_STEPS:-32}"' in text  # matches client --eval-preset
+
+
 def test_serve_f3a_slurm_configuration_and_preflight():
     text = (ROOT / "scripts" / "serve_f3a.slurm").read_text(encoding="utf-8")
     assert text.startswith("#!/usr/bin/env bash")
@@ -255,3 +268,52 @@ def test_train_f3a_slurm_configuration_and_guards():
     assert "sinfo" in text
     assert "scp -r" in text
     assert "/data/raachmario/" in text
+
+
+def _eval_command(capsys, *extra: str) -> list[str]:
+    preset = _load_script("eval_live_preset")
+    assert preset.main(["--task", "QueensKiss", *extra]) == 0  # dry-run: prints only
+    return capsys.readouterr().out.split()
+
+
+def test_eval_live_preset_default_uses_client_eval_preset(capsys):
+    cmd = _eval_command(capsys)
+    assert "--eval-preset" in cmd and "--prefetch-steps" not in cmd and "--execute" not in cmd
+
+
+def test_eval_live_preset_prefetch_variant_spells_out_locked_values(capsys):
+    cmd = _eval_command(capsys, "--prefetch-steps", "12", "--blend-steps", "4", "--max-arm-travel", "40")
+    assert "--eval-preset" not in cmd
+    flags = dict(zip(cmd[2::2], cmd[3::2], strict=False))
+    assert flags["--prefetch-steps"] == "12" and flags["--blend-steps"] == "4"
+    assert (flags["--plan-steps"], flags["--arm-jump"], flags["--gripper-jump"]) == ("32", "15.0", "30.0")
+    # shlex.join quotes Windows paths with backslashes.
+    assert flags["--so101-mapping"].strip("'\"").endswith("nexarm_to_so101.json")
+    assert "--max-arm-travel" in cmd
+
+
+def test_eval_live_preset_locked_values_match_client_preset():
+    import ast
+
+    preset = _load_script("eval_live_preset")
+    tree = ast.parse((ROOT / "cloud" / "client.py").read_text(encoding="utf-8"))
+    values = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "EVAL_PRESET_VALUES"
+    )
+    assert values == {**preset.LOCKED_VALUES, "prefetch_steps": 0, "blend_steps": 0}
+
+
+def test_eval_live_preset_rejects_invalid_prefetch(capsys):
+    import pytest
+
+    preset = _load_script("eval_live_preset")
+    invalid = (
+        ["--blend-steps", "4"],
+        ["--prefetch-steps", "30", "--blend-steps", "2"],
+        ["--prefetch-steps", "-1"],
+    )
+    for bad in invalid:
+        with pytest.raises(SystemExit):
+            preset.main(["--task", "t", *bad])
