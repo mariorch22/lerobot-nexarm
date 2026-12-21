@@ -247,6 +247,40 @@ def test_chunk_runs_at_30_hz_and_is_logged(tmp_path):
     assert 32 / 30 <= elapsed < 32 / 30 + 0.4
     entry = json.loads(log.read_text().splitlines()[0])
     assert entry["plan"] == 1 and entry["executed"] is True and len(entry["first"]) == 6
+    assert 25 <= entry["rate_hz"] <= 31
+    assert "bus_rejected_replies" not in entry  # fake robot has no serial bus
+
+
+def test_serial_bus_problems_are_logged_per_plan(tmp_path, capsys):
+    class Bus:
+        rejected_position_replies = 5  # already counted before this run
+
+    class FlakyRobot(Robot):
+        def __init__(self):
+            super().__init__()
+            self.bus = Bus()
+            self.readback_timeouts = 1
+
+        def send_action(self, action):
+            if len(self.sent) == 3:
+                self.bus.rejected_position_replies += 2
+                self.readback_timeouts += 1
+            return super().send_action(action)
+
+    robot, log = FlakyRobot(), tmp_path / "client.jsonl"
+    fast(robot, plan_towards(3), execute=True, log_path=log).run(max_plans=2)
+    first, second = (json.loads(line) for line in log.read_text().splitlines())
+    assert (first["bus_rejected_replies"], first["readback_timeouts"]) == (2, 1)
+    assert (second["bus_rejected_replies"], second["readback_timeouts"]) == (0, 0)
+    assert "plan 1: serial bus problems" in capsys.readouterr().out
+
+
+def test_follower_exposes_serial_counters_without_connecting(tmp_path):
+    from lerobot_robot_nexarm import NexArmFollower, NexArmFollowerConfig
+
+    robot = NexArmFollower(NexArmFollowerConfig(port="COM_TEST", calibration_dir=tmp_path))
+    assert robot.readback_timeouts == 0
+    assert client.robot_io_counters(robot) == {"bus_rejected_replies": 0, "readback_timeouts": 0}
 
 
 def test_example_config_builds_the_follower_without_hardware(tmp_path, calibration, monkeypatch):

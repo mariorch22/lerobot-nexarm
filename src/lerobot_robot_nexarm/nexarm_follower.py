@@ -23,6 +23,7 @@ class NexArmFollower(CalibrationMixin, Robot):
         self._action_ready = False
         self._bridge_entered = False
         self._so101_mapping: SO101Mapping | None = None
+        self.readback_timeouts = 0  # diagnostic counter, see send_action
         super().__init__(config)
         self.config = config
         self.bus = ValidatedNexArmMotorsBus(port=config.port, baudrate=config.baudrate)
@@ -126,6 +127,7 @@ class NexArmFollower(CalibrationMixin, Robot):
             try:
                 self.bus.read_positions()  # Keep manufacturer's I/O timing; never use as dataset action.
             except TimeoutError:
+                self.readback_timeouts += 1
                 logger.debug("Position readback timed out after write", exc_info=True)
         sent = {
             f"{name}.pos": normalizer.normalize(name, raw)

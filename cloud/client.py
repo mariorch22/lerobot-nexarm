@@ -110,6 +110,18 @@ def jump(state: list[float], command: list[float], arm_limit: float, gripper_lim
     return None
 
 
+def robot_io_counters(robot) -> dict[str, int]:
+    """Cumulative serial-bus problem counters of the follower; empty for fake/sim robots."""
+    counters = {}
+    rejected = getattr(getattr(robot, "bus", None), "rejected_position_replies", None)
+    if type(rejected) is int:
+        counters["bus_rejected_replies"] = rejected
+    timeouts = getattr(robot, "readback_timeouts", None)
+    if type(timeouts) is int:
+        counters["readback_timeouts"] = timeouts
+    return counters
+
+
 def plan_commands(answer: dict, expected_steps: int = PLAN_STEPS) -> list[list[float]]:
     commands = answer.get("commands") if isinstance(answer, dict) else None
     if not isinstance(commands, list) or len(commands) != expected_steps:
@@ -588,6 +600,7 @@ class Client:
                 else:
                     prefetch_trigger = None
 
+                io_before = robot_io_counters(self.robot)
                 chunk_start = time.perf_counter()
                 done = 0
                 for step, command in enumerate(exec_commands):
@@ -619,8 +632,12 @@ class Client:
                         }
                 overlap_tail = next_tail if done == len(exec_commands) else []
                 sent_count = done if self.execute else 0
-                self.log(**entry, executed=sent_count > 0, sent_commands=sent_count)
                 rate = done / max(time.perf_counter() - chunk_start, 1e-9)
+                io_after = robot_io_counters(self.robot)
+                io_delta = {key: io_after[key] - io_before.get(key, 0) for key in io_after}
+                self.log(
+                    **entry, executed=sent_count > 0, sent_commands=sent_count, rate_hz=rate, **io_delta
+                )
                 mode = "sent" if self.execute else "dry-run"
                 timing = (
                     f"{latency:.2f} s (server {server_s:.2f} s, network {network_s:.2f} s)"
@@ -633,6 +650,8 @@ class Client:
                     f"{mode} at {rate:.1f} Hz, first {[round(v, 1) for v in commands[0]]}",
                     flush=True,
                 )
+                if any(io_delta.values()):
+                    print(f"plan {plan}: serial bus problems during execution: {io_delta}", flush=True)
                 if max_plans is not None and plan >= max_plans and done == len(exec_commands):
                     return "plan limit reached"
             return "duration reached"
