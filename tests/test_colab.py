@@ -99,6 +99,30 @@ def test_lora_common_default_output_repo_and_job_script_fresh_and_resume():
     assert "--save_freq=1000" in small_fresh
     assert "--eval_steps=1000" not in small_fresh
 
+    large_fresh = lora_common.job_script(
+        dataset_repo="Mario12355/nexarm_chess_v1",
+        output_repo="Mario12355/nexarm_lora_chess_bs8",
+        run="chess_bs8",
+        steps=15000,
+        resume=False,
+        batch_size=8,
+        save_freq=1000,
+    )
+    assert "--batch_size=8" in large_fresh
+    assert "--accelerator.gradient_accumulation.steps=1" in large_fresh
+    assert "--save_freq=1000" in large_fresh
+
+    mid_fresh = lora_common.job_script(
+        dataset_repo="Mario12355/nexarm_chess_v1",
+        output_repo="Mario12355/nexarm_lora_chess_bs4",
+        run="chess_bs4",
+        steps=30000,
+        resume=False,
+        batch_size=4,
+    )
+    assert "--batch_size=4" in mid_fresh
+    assert "--accelerator.gradient_accumulation.steps=2" in mid_fresh
+
     resumed = lora_common.job_script(
         dataset_repo="Mario12355/nexarm_chess_v1",
         output_repo="Mario12355/nexarm_lora_chess_v1",
@@ -237,7 +261,12 @@ def test_colab_gpu_fallback_and_reuse_existing_session(monkeypatch, capsys):
             return SimpleNamespace(returncode=1, stdout="", stderr="trace...\nService Unavailable\n")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
+    def fake_tee(args):
+        result = fake_run([session.binary, *args])
+        return result.returncode, result.stderr
+
     monkeypatch.setattr(colab_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(session, "_run_tee_stderr", fake_tee)
     session.ensure_session(["A100", "G4"])
     assert session.session_started is True
     assert ["new", "-s", "nexarm-f3a", "--gpu", "A100"] in attempts
@@ -368,6 +397,7 @@ def test_colab_train_detached_launch_slice_rollover_and_token_hygiene(monkeypatc
 
     monkeypatch.setattr(colab_mod.subprocess, "run", fake_run)
     monkeypatch.setattr(colab_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(session, "_run_tee_stderr", lambda args: (0, ""))
 
     outcome, code = session.train(
         gpus=["A100", "G4"],

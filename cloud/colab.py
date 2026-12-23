@@ -285,14 +285,29 @@ class ColabSession:
             return
         for gpu in gpus:
             print(f"Allocating Colab session '{self.session}' (--gpu {gpu}) ...", flush=True)
-            result = self.run_cli(["new", "-s", self.session, "--gpu", gpu], check=False, capture_stderr=True)
-            if result.returncode == 0:
+            returncode, stderr_text = self._run_tee_stderr(["new", "-s", self.session, "--gpu", gpu])
+            if returncode == 0:
                 self.session_started = True
                 return
-            lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
-            reason = lines[-1] if lines else f"exit {result.returncode}"
+            lines = [line.strip() for line in stderr_text.splitlines() if line.strip()]
+            reason = lines[-1] if lines else f"exit {returncode}"
             print(f"GPU {gpu} allocation failed: {reason}", flush=True)
         fail(f"could not allocate any GPU ({', '.join(gpus)}) for session '{self.session}'")
+
+    def _run_tee_stderr(self, args: list[str]) -> tuple[int, str]:
+        """Run the CLI with live stderr (progress/OAuth prompts stay visible) while also capturing it."""
+        proc = subprocess.Popen([self.binary, *args], stderr=subprocess.PIPE)
+        chunks: list[bytes] = []
+        assert proc.stderr is not None
+        while True:
+            chunk = os.read(proc.stderr.fileno(), 4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            sys.stderr.buffer.write(chunk)
+            sys.stderr.buffer.flush()
+        proc.wait()
+        return proc.returncode, b"".join(chunks).decode("utf-8", errors="replace")
 
     def upload_bytes(self, content: bytes, remote: str):
         fd, temp_name = tempfile.mkstemp(prefix="nexarm-colab-")

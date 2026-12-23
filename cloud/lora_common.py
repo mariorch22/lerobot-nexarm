@@ -292,6 +292,20 @@ def _lerobot_train_args(
             f"--save_freq={effective_save}",
         ]
         steps = 20000 if steps is None else steps
+    elif batch_size == 4:
+        arguments += [
+            "--batch_size=4",
+            "--accelerator.gradient_accumulation.steps=2",
+        ]
+        if save_freq is not None:
+            arguments.append(f"--save_freq={save_freq}")
+    elif batch_size == 8:
+        arguments += [
+            "--batch_size=8",
+            "--accelerator.gradient_accumulation.steps=1",
+        ]
+        if save_freq is not None:
+            arguments.append(f"--save_freq={save_freq}")
     elif save_freq is not None:
         arguments.append(f"--save_freq={save_freq}")
     if steps is not None:
@@ -315,8 +329,8 @@ def train_script(
     The recipe uses batch 2 with accumulation 4 and 10000 microsteps (fits 40+ GB GPUs like A100).
     Batch 1 with accumulation 8 and 20000 microsteps is the same training in smaller bites for 32 GB.
     """
-    if batch_size not in (1, 2):
-        fail("--batch-size must be 1 or 2")
+    if batch_size not in (1, 2, 4, 8):
+        fail("--batch-size must be 1, 2, 4 or 8")
     ws = validate_workspace(workspace)
     validate_name(run, "run")
 
@@ -402,8 +416,8 @@ def job_script(
     token_file: str = "/content/.hf_token",
 ) -> str:
     """Single remote bash job: setup -> restore/fresh check -> dataset -> train -> Hub sync & upload."""
-    if batch_size not in (1, 2):
-        fail("--batch-size must be 1 or 2")
+    if batch_size not in (1, 2, 4, 8):
+        fail("--batch-size must be 1, 2, 4 or 8")
     if save_freq is not None and save_freq < 1:
         fail("--save-freq must be >= 1")
     ws = validate_workspace(workspace)
