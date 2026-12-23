@@ -24,7 +24,9 @@ Base quantiles (fixed under `conditioning='history'`): `action q99 = 40.733`, `s
 
 ## Video Alignment & F3A DataLoader Check
 
-- **PENDING** (run without `--skip-videos` after downloading the 1.6 GB MP4s).
+- `max_abs_diff` across sampled frames: **`0.000000e+00`**
+- F3A DataLoader batches checked: **`3`**
+- Batch shapes: `{"action": [2, 33, 6], "observation.state": [2, 1, 6], "timestamp": [2], "frame_index": [2], "episode_index": [2], "index": [2], "task_index": [2], "observation.images.scene_is_pad": [2, 33], "observation.images.wrist_is_pad": [2, 33], "observation.state_is_pad": [2, 1], "action_is_pad": [2, 33], "observation.images.scene": [2, 33, 3, 480, 640], "observation.images.wrist": [2, 33, 3, 480, 640]}`
 
 ## Per-Episode Trim Summary
 

@@ -150,8 +150,16 @@ def _sample_video_episode_stats(
     fps: float,
     get_feature_stats,
     estimate_num_samples,
+    auto_downsample_height_width,
 ) -> dict[str, np.ndarray]:
-    """Decode sampled frames inside ``[from_ts, to_ts)`` and compute LeRobot image stats."""
+    """Decode sampled frames inside ``[from_ts, to_ts)`` and compute LeRobot image stats.
+
+    Mirrors ``lerobot.datasets.compute_stats.compute_episode_stats`` / ``sample_images``:
+    downsamples RGB frames as ``uint8`` via ``auto_downsample_height_width``, computes
+    per-channel stats with ``axis=(0, 2, 3), keepdims=True``, sets ``count`` to
+    ``num_frames``, divides non-count stats by ``255.0``, and squeezes axis 0 to shape
+    ``(3, 1, 1)``.
+    """
     import av
 
     n_samples = max(2, min(num_frames, int(estimate_num_samples(num_frames))))
@@ -173,12 +181,17 @@ def _sample_video_episode_stats(
                     break
             if picked is None:
                 continue
-            arr = picked.to_ndarray(format="rgb24").astype(np.float32) / 255.0
-            frames.append(arr.transpose(2, 0, 1))
+            arr = picked.to_ndarray(format="rgb24").transpose(2, 0, 1)
+            frames.append(auto_downsample_height_width(arr))
     if not frames:
         raise RuntimeError(f"Could not decode any frames from {video_path} [{from_ts}, {to_ts})")
     batch = np.stack(frames, axis=0)
-    return get_feature_stats(batch, axis=(0, 2, 3), keepdims=True)
+    stats = get_feature_stats(batch, axis=(0, 2, 3), keepdims=True)
+    stats["count"] = np.array([num_frames], dtype=np.int64)
+    return {
+        k: v if k == "count" else np.squeeze(v / 255.0, axis=0)
+        for k, v in stats.items()
+    }
 
 
 def _stats_to_jsonable(stats: dict[str, dict[str, np.ndarray]]) -> dict[str, dict[str, Any]]:
@@ -265,7 +278,12 @@ def build_clean_v2(
     skip_image_stats: bool = False,
 ) -> dict[str, Any]:
     """Build ``clean_v2`` in ``output_dir`` from read-only ``input_dir``."""
-    from lerobot.datasets.compute_stats import aggregate_stats, estimate_num_samples, get_feature_stats
+    from lerobot.datasets.compute_stats import (
+        aggregate_stats,
+        auto_downsample_height_width,
+        estimate_num_samples,
+        get_feature_stats,
+    )
 
     input_dir = Path(input_dir)
     output_dir = Path(output_dir)
@@ -405,6 +423,7 @@ def build_clean_v2(
                     fps=fps,
                     get_feature_stats=get_feature_stats,
                     estimate_num_samples=estimate_num_samples,
+                    auto_downsample_height_width=auto_downsample_height_width,
                 )
             else:
                 ep_stats[vkey] = {
@@ -419,6 +438,8 @@ def build_clean_v2(
         ep_stats_list.append(ep_stats)
         trim_records.append({"episode_index": ep_index, **trim})
         running_index += new_len
+        if not skip_image_stats and ((ep_i + 1) % 10 == 0 or (ep_i + 1) == n_episodes):
+            print(f"[build_clean_v2] processed {ep_i + 1}/{n_episodes} episodes", file=sys.stderr, flush=True)
 
     total_after = running_index
 
