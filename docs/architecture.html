@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NexArm Cloud &amp; Policy Architektur — Modulare Abhängigkeitskarte</title>
+<style>
+  :root {
+    --bg: #0b101b;
+    --panel: #121928;
+    --panel-2: #172033;
+    --border: #26334d;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --accent: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+    --pink: #f472b6;
+    --red: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    padding: 16px 22px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, #101829 0%, #0b101b 100%);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  header h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  header .sub {
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 2px;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    align-items: center;
+  }
+  .toolbar-label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-right: 4px;
+    font-weight: 600;
+  }
+  button.combo {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  button.combo:hover { border-color: var(--accent); }
+  button.combo.active {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+  }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    margin-left: 5px;
+    font-weight: 600;
+    vertical-align: middle;
+  }
+  .badge.live { background: rgba(52, 211, 153, 0.16); color: var(--green); }
+  .badge.plan { background: rgba(251, 191, 36, 0.16); color: var(--amber); }
+
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 16px;
+    padding: 16px 22px;
+    align-items: start;
+  }
+  @media (max-width: 1180px) {
+    .main { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .graph-wrap {
+    overflow-x: auto;
+    padding: 10px;
+  }
+  svg#arch-svg {
+    width: 100%;
+    min-width: 1160px;
+    height: auto;
+    display: block;
+    user-select: none;
+  }
+  .layer-bg {
+    fill: rgba(255, 255, 255, 0.018);
+    stroke: #22304a;
+    stroke-width: 1;
+    rx: 10;
+  }
+  .layer-bg.contract {
+    fill: rgba(56, 189, 248, 0.045);
+    stroke: rgba(56, 189, 248, 0.45);
+    stroke-dasharray: 6 4;
+  }
+  .layer-title {
+    fill: #93a4c3;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+  }
+  .layer-title.contract { fill: var(--accent); }
+
+  .node { cursor: pointer; transition: opacity 0.15s ease; }
+  .node rect.box {
+    rx: 9;
+    stroke-width: 1.5;
+    transition: all 0.15s ease;
+  }
+  .node.dimmed { opacity: 0.22; }
+  .node.selected rect.box {
+    stroke: #ffffff !important;
+    stroke-width: 2.4 !important;
+    filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.45));
+  }
+  .node text.title {
+    fill: #f1f5f9;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .node text.sub {
+    fill: #9fb0cd;
+    font-size: 10.5px;
+  }
+  .node text.tag {
+    font-size: 9.5px;
+    font-weight: 700;
+  }
+
+  .edge {
+    fill: none;
+    stroke-width: 2;
+    transition: opacity 0.15s ease, stroke-width 0.15s ease;
+  }
+  .edge.dimmed { opacity: 0.12; }
+  .edge.active-hl { stroke-width: 2.8; }
+  .edge.http { stroke: var(--accent); }
+  .edge.code { stroke: var(--purple); }
+  .edge.artifact { stroke: var(--green); stroke-dasharray: 5 3; }
+  .edge.planned { stroke: var(--amber); stroke-dasharray: 3 4; }
+  .edge-label {
+    font-size: 10px;
+    fill: var(--muted);
+    paint-order: stroke;
+    stroke: var(--bg);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .edge-label.dimmed { opacity: 0.14; }
+
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .side-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .side-box h2 {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .path-pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    padding: 3px 8px;
+    border-radius: 6px;
+    display: inline-block;
+    margin-bottom: 8px;
+    word-break: break-all;
+  }
+  .kv { font-size: 12.5px; color: var(--muted); margin: 6px 0; }
+  .kv b { color: var(--text); }
+  .dep-list {
+    margin: 6px 0 0 0;
+    padding-left: 18px;
+    font-size: 12px;
+    color: #cbd5e1;
+  }
+  .dep-list li { margin-bottom: 4px; }
+
+  .bottom-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 16px;
+    padding: 0 22px 24px 22px;
+  }
+  @media (max-width: 1000px) {
+    .bottom-grid { grid-template-columns: 1fr; }
+  }
+  pre.cmd {
+    margin: 8px 0 0 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: #0a0f18;
+    border: 1px solid #22304a;
+    color: #dbeafe;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--panel-2);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .leg-item { display: flex; align-items: center; gap: 6px; }
+  .leg-line {
+    width: 24px;
+    height: 3px;
+    border-radius: 2px;
+  }
+  .upgrade-item {
+    border-left: 3px solid var(--amber);
+    padding: 6px 10px;
+    margin-top: 8px;
+    background: rgba(251, 191, 36, 0.06);
+    border-radius: 0 8px 8px 0;
+    font-size: 12.5px;
+  }
+  .upgrade-item code {
+    color: #fde68a;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>NexArm Cloud, Policy &amp; Compute — Modulare Abhängigkeitskarte</h1>
+    <div class="sub">Klicke auf ein Szenario oben oder auf beliebige Bausteine im Graphen, um Abhängigkeiten, Dateien und Tauschgrenzen zu inspizieren.</div>
+  </div>
+  <div class="sub" style="text-align:right">
+    <b>LeRobot Pin:</b> <code>2f05d8f6</code> &middot; <b>Vertrag:</b> <code>/health</code> + <code>/predict</code> &middot; <b>Offline-HTML</b>
+  </div>
+</header>
+
+<div class="toolbar" id="toolbar">
+  <span class="toolbar-label">Szenario / Kombi:</span>
+  <button class="combo active" data-preset="all">Gesamtgraph</button>
+  <button class="combo" data-preset="pi05_uni">Pi0.5 × Uni-GPU <span class="badge live">aktiv</span></button>
+  <button class="combo" data-preset="flux_vast">FLUX 3A × vast.ai <span class="badge live">aktiv</span></button>
+  <button class="combo" data-preset="flux_colab">FLUX 3A × Colab <span class="badge live">Training</span></button>
+  <button class="combo" data-preset="flux_modal">FLUX 3A × Modal <span class="badge live">aktiv</span></button>
+  <button class="combo" data-preset="local_sim">Lokal × Sim / Mock <span class="badge live">ohne Arm</span></button>
+</div>
+
+<div class="main">
+  <div class="card">
+    <div class="graph-wrap">
+      <svg id="arch-svg" viewBox="0 0 1240 640" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr-http" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+          <marker id="arr-code" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+          </marker>
+          <marker id="arr-artifact" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="arr-planned" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+        </defs>
+
+        <!-- Layer backgrounds -->
+        <rect class="layer-bg" x="12" y="14" width="184" height="612"/>
+        <text class="layer-title" x="24" y="34">1. Hardware &amp; Calib</text>
+
+        <rect class="layer-bg" x="210" y="14" width="184" height="612"/>
+        <text class="layer-title" x="222" y="34">2. Client (Laptop)</text>
+
+        <rect class="layer-bg contract" x="408" y="14" width="144" height="612"/>
+        <text class="layer-title contract" x="418" y="34">3. HTTP-Vertrag</text>
+
+        <rect class="layer-bg" x="566" y="14" width="204" height="612"/>
+        <text class="layer-title" x="578" y="34">4. Server &amp; Policies</text>
+
+        <rect class="layer-bg" x="784" y="14" width="224" height="612"/>
+        <text class="layer-title" x="796" y="34">5. Compute-Provider</text>
+
+        <rect class="layer-bg" x="1022" y="14" width="206" height="612"/>
+        <text class="layer-title" x="1034" y="34">6. Shared Core &amp; Hub</text>
+
+        <g id="edges-layer"></g>
+        <g id="nodes-layer"></g>
+      </svg>
+    </div>
+    <div class="legend">
+      <div class="leg-item"><span class="leg-line" style="background:#38bdf8"></span> HTTP / Inferenz-Datenfluss</div>
+      <div class="leg-item"><span class="leg-line" style="background:#a78bfa"></span> Code- / Skript-Abhängigkeit</div>
+      <div class="leg-item"><span class="leg-line" style="border-top:3px dashed #34d399; background:none"></span> Checkpoint / Dataset-Artefakt</div>
+      <div class="leg-item"><span class="leg-line" style="border-top:3px dotted #fbbf24; background:none"></span> Geplante Modul-Erweiterung</div>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="side-box" id="inspector">
+      <h2>Knoten-Inspektor <span class="badge live" id="insp-badge">bereit</span></h2>
+      <div class="path-pill" id="insp-path">cloud/client.py</div>
+      <div class="kv" id="insp-desc">Klicke einen Baustein im Graphen an, um Rolle, Abhängigkeiten und Austauschbarkeit zu sehen.</div>
+      <div class="kv"><b>Hängt ab von / nutzt:</b><ul class="dep-list" id="insp-in"></ul></div>
+      <div class="kv"><b>Wird genutzt von / liefert an:</b><ul class="dep-list" id="insp-out"></ul></div>
+      <div class="kv" id="insp-swap"></div>
+    </div>
+
+    <div class="side-box">
+      <h2>Warum das modular ist (Upgrades jetzt eingebaut!)</h2>
+      <div class="kv"><b>Kern-Idee:</b> Der HTTP-Vertrag (<code>/health</code> + <code>/predict</code>) trennt <b>Roboter + Safety</b> (Schicht 1–2) sauber von <b>Policy + GPU</b> (Schicht 4–5).</div>
+      <div class="upgrade-item" style="border-left-color: var(--green); background: rgba(52, 211, 153, 0.06);">
+        <b>Live — <code>cloud/modal_serve.py</code>:</b> Stellt <code>server.py</code> per <code>@modal.asgi_app()</code> als direkte HTTPS-URL bereit (inkl. optionalem Bearer-Token &amp; geteiltem Volume). Exakt derselbe Client:
+        <br/><code>uv run python cloud/client.py --url https://...modal.run --config ...</code> (ohne SSH-Tunnel!).
+      </div>
+      <div class="upgrade-item" style="border-left-color: var(--green); background: rgba(52, 211, 153, 0.06);">
+        <b>Live — Auto-Negotiation in <code>client.py</code>:</b> <code>client.py</code> liest <code>policy_type</code>, <code>n_obs_steps</code> und <code>n_action_steps</code> automatisch aus <code>/health</code> — <code>--no-resize</code>, <code>--history</code> und <code>--plan-steps</code> sind nur noch optionale Overrides.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="bottom-grid">
+  <div class="side-box">
+    <h2 id="combo-title">Szenario-Kommandos</h2>
+    <div class="kv" id="combo-desc"></div>
+    <pre class="cmd" id="combo-cmd"></pre>
+  </div>
+  <div class="side-box">
+    <h2>Policy-Vertragsvergleich (für <code>client.py</code> &amp; <code>server.py</code>)</h2>
+    <div class="kv"><b>FLUX 3 Action (<code>Flux3Model</code>):</b> erwartet <code>8</code> History-Ticks, <code>256×256</code>-Bilder, <code>last_command</code>-Anker, SO-101-Winkel, liefert <code>32</code> Steps (~<code>1,0 s</code> auf 5090). Training: <code>colab.py</code>, <code>deploy.py</code>, <code>modal_train.py</code>.</div>
+    <div class="kv"><b>Pi0.5 (<code>Pi05Model</code>):</b> braucht nur <code>1</code> Frame, native <code>640×480</code>-Bilder (<code>--no-resize</code>), Checkpoint-eigene Quantile; liefert bis zu <code>50</code> (Default <code>32</code>) Steps (~<code>0,21 s</code> auf Uni-L20). Training: <code>train_pi05_expert_v2.slurm</code>.</div>
+    <div class="kv"><b>SO-101-Mapping (<code>calib/nexarm_to_so101.json</code>):</b> bleibt beim Client (oder im Robot-Plugin) — egal ob FLUX3 oder Pi0.5 auf <code>*_so101</code>-Daten trainiert wurde.</div>
+  </div>
+</div>
+
+<script>
+const NODES = [
+  // Layer 1: Hardware & Calib (x=24, w=160)
+  {
+    id: "hw", x: 24, y: 64, w: 160, h: 74,
+    fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "ECHTER ARM",
+    title: "NexArm + Kameras", sub: "lerobot_robot_nexarm",
+    path: "src/lerobot_robot_nexarm/",
+    desc: "Realer 6-DoF Follower (HX-30HM, 1 Mbps Serial) + OpenCV Scene/Wrist (640x480 @ 30 Hz).",
+    swap: "Tauschbar mit MuJoCo (sim.py) oder FakeRobot für Tests ohne Arm."
+  },
+  {
+    id: "sim", x: 24, y: 166, w: 160, h: 68,
+    fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "SIMULATION",
+    title: "MuJoCo / FakeRobot", sub: "cloud/sim.py + FakeRobot",
+    path: "cloud/sim.py",
+    desc: "Software-Zwilling (MujocoRobot --sim oder FakeRobot --fake-robot) mit identischer Robot-Schnittstelle.",
+    swap: "Gleicher client.py, nur Flag --sim oder --fake-robot statt --config."
+  },
+  {
+    id: "calib", x: 24, y: 266, w: 160, h: 78,
+    fill: "#1a2234", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "KOORDINATEN",
+    title: "SO-101 Mapping", sub: "nexarm_to_so101.json",
+    path: "calib/nexarm_to_so101.json",
+    desc: "Verlustfreie Umrechnung NexArm <-> SO-101 (Vorzeichen & CAD-Offsets) plus Calibration-Limits.",
+    swap: "Bei nativen Checkpoints weglassen; bei allen *_so101-Modellen Pflicht."
+  },
+  {
+    id: "conv", x: 24, y: 376, w: 160, h: 72,
+    fill: "#1a2234", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "DATASET-PREP",
+    title: "Dataset Converter", sub: "convert_dataset_to_so101.py",
+    path: "tools/convert_dataset_to_so101.py",
+    desc: "Konvertiert rohe NexArm-Datasets in SO-101-Koordinaten und berechnet exakte Quantile/Stats neu.",
+    swap: "Unabhängiges Offline-Skript vor dem Hub-Upload."
+  },
+
+  // Layer 2: Client (x=222, w=160)
+  {
+    id: "client", x: 222, y: 108, w: 160, h: 120,
+    fill: "#15253f", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "IMMER GLEICH",
+    title: "cloud/client.py", sub: "30 Hz + Safety Guards",
+    path: "cloud/client.py",
+    desc: "Zentraler Laptop-Client: liest Arm+Kameras, verhandelt Policy-Parameter per /health, mappt SO-101, prüft Drift/Sprünge/Travel, sendet mit 30 Hz.",
+    swap: "Spricht NUR HTTP (/health, /predict) — egal welche Policy oder welcher GPU-Host dahintersteckt."
+  },
+  {
+    id: "replay", x: 222, y: 274, w: 160, h: 74,
+    fill: "#182135", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "OFFLINE EVAL",
+    title: "cloud/replay_eval.py", sub: "Dataset vs Server MSE",
+    path: "cloud/replay_eval.py",
+    desc: "Vergleicht Server-Vorhersagen gegen aufgezeichnete Episoden (Model vs Hold), ohne Arm zu bewegen.",
+    swap: "Nutzt direkt encode_image & http_predict aus cloud/client.py."
+  },
+
+  // Layer 3: Contract (x=420, w=120)
+  {
+    id: "contract", x: 420, y: 118, w: 120, h: 152,
+    fill: "#0f2338", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "MODULGRENZE",
+    title: "HTTP API", sub: "/health + /predict",
+    path: "cloud/server.py (FastAPI)",
+    desc: "GET /health meldet ready, policy_type, n_obs_steps, n_action_steps. POST /predict nimmt {task, frames} und liefert {commands, seconds}.",
+    swap: "Erreichbar via SSH-Tunnel (127.0.0.1:8000) ODER direktes HTTPS (z. B. Modal)."
+  },
+
+  // Layer 4: Server & Policies (x=578, w=180)
+  {
+    id: "server", x: 578, y: 92, w: 180, h: 80,
+    fill: "#16263d", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "FASTAPI SERVER",
+    title: "cloud/server.py", sub: "Zustandslos + Lock",
+    path: "cloud/server.py",
+    desc: "Einheitlicher Inferenz-Host: lädt ein Policy-Backend und resettet Pre-/Postprocessor je Request.",
+    swap: "Läuft auf Uni-GPU, vast.ai oder im Modal-Container."
+  },
+  {
+    id: "p_flux3", x: 578, y: 204, w: 180, h: 74,
+    fill: "#1b2238", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "POLICY",
+    title: "Flux3Model", sub: "8 Frames | 256x256 | LoRA",
+    path: "cloud/server.py (Flux3Model)",
+    desc: "FLUX 3 Action (BFL SO-101 Checkpoint + optionaler LoRA-Adapter + text_encoder/video_vae).",
+    swap: "Braucht ~16-24 GB VRAM + NATTEN + PyTorch cu128."
+  },
+  {
+    id: "p_pi05", x: 578, y: 308, w: 180, h: 74,
+    fill: "#1b2238", stroke: "#34d399", tagColor: "#34d399", tag: "POLICY",
+    title: "Pi05Model", sub: "1 Frame | 640x480 | Expert/LoRA",
+    path: "cloud/server.py (Pi05Model)",
+    desc: "Pi0.5 (Action-Expert oder LoRA), nutzt eigene Checkpoint-Quantile + PaliGemma-Tokenizer.",
+    swap: "Braucht ~10-16 GB VRAM (auch halbe L20 --gres=shard:1)."
+  },
+  {
+    id: "p_mock", x: 578, y: 412, w: 180, h: 66,
+    fill: "#1b2238", stroke: "#93a4c3", tagColor: "#93a4c3", tag: "TEST-MOCK",
+    title: "Mock / SweepModel", sub: "--mock | --mock-sweep",
+    path: "cloud/server.py",
+    desc: "Kein ML-Modell, keine GPU: hält den State oder fährt eine langsame Sinus-Testbewegung.",
+    swap: "Für reine Tunnel-, Client- und Sim-Tests."
+  },
+
+  // Layer 5: Compute Providers (x=796, w=200)
+  {
+    id: "uni", x: 796, y: 64, w: 200, h: 88,
+    fill: "#162a2a", stroke: "#34d399", tagColor: "#34d399", tag: "SLURM | 8x L20 46G",
+    title: "Uni-GPU (10.14.17.180)", sub: "serve_pi05 + train_pi05",
+    path: "~/serve_pi05.slurm & ~/train_pi05_expert_v2.slurm",
+    desc: "Kostenlose Uni-L20-Karten per Slurm (sbatch) und SSH-Tunnel (-L 8000:127.0.0.1:8000). Läuft offline über /data/raachmario.",
+    swap: "Kann Pi0.5 UND (mit flux3-Extra + NATTEN) auch FLUX3 trainieren/serven."
+  },
+  {
+    id: "vast", x: 796, y: 176, w: 200, h: 86,
+    fill: "#192238", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "RENTED GPU | 5090",
+    title: "vast.ai (deploy.py)", sub: "train + up (Tunnel)",
+    path: "cloud/deploy.py",
+    desc: "Mietet RTX 5090, lädt server.py/setup_remote.sh hoch, startet FLUX3-Training oder Server + SSH-Tunnel automatisch.",
+    swap: "Unterstützt FLUX3 Training & Serving; Pi0.5-Support analog nachrüstbar."
+  },
+  {
+    id: "colab", x: 796, y: 286, w: 200, h: 78,
+    fill: "#1c2136", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "COLAB CLI (WSL)",
+    title: "Google Colab (colab.py)", sub: "Nur Training -> HF Hub",
+    path: "cloud/colab.py",
+    desc: "Startet A100/G4-Sessions über google-colab-cli, synct Checkpoints live nach HF Hub. Kein langes Live-Serving.",
+    swap: "Exportiert Adapter auf HF -> Serving dann auf vast.ai, Uni-GPU oder Modal."
+  },
+  {
+    id: "modal", x: 796, y: 388, w: 200, h: 92,
+    fill: "#162a2a", stroke: "#34d399", tagColor: "#34d399", tag: "SERVERLESS L40S/A100",
+    title: "Modal (train + serve)", sub: "modal_train + modal_serve",
+    path: "cloud/modal_train.py & cloud/modal_serve.py",
+    desc: "Serverless GPU: Image mit LeRobot+NATTEN gecacht, 25 GB F3A-Gewichte auf geteiltem Volume. Direktes HTTPS-Serving via @modal.asgi_app() mit optionalem Bearer-Auth und Auto-Scaledown.",
+    swap: "Ideal für 'FLUX3 + LoRA auf Modal + gleicher client.py ohne SSH-Tunnel'."
+  },
+  {
+    id: "lab13", x: 796, y: 504, w: 200, h: 66,
+    fill: "#181d2b", stroke: "#64748b", tagColor: "#94a3b8", tag: "SEPARAT",
+    title: "ACT Coursework (lab13)", sub: "cloud/lab13.py",
+    path: "cloud/lab13.py",
+    desc: "Eigenständiges Kurs-Skript für ACT auf vast.ai RTX 4090 (unabhängig von FLUX3/Pi0.5).",
+    swap: "Separat vom HTTP-Inferenz-Stack."
+  },
+
+  // Layer 6: Shared Core & Artifacts (x=1034, w=182)
+  {
+    id: "common", x: 1034, y: 64, w: 182, h: 86,
+    fill: "#1c2036", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "SHARED RECIPE",
+    title: "lora_common.py", sub: "F3A Rezept + HF Sync",
+    path: "cloud/lora_common.py",
+    desc: "Gemeinsames F3A-LoRA-Trainingsrezept, Dataset-Download-Check, Log-Parser (curves) & .env Token-Loader.",
+    swap: "Wird von deploy.py, colab.py und modal_train.py gemeinsam genutzt."
+  },
+  {
+    id: "setup", x: 1034, y: 174, w: 182, h: 82,
+    fill: "#1c2036", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "SHARED ENV",
+    title: "setup_remote.sh", sub: "LeRobot + NATTEN + F3A",
+    path: "cloud/setup_remote.sh",
+    desc: "Idempotentes GPU-Setup: LeRobot @ 2f05d8f6, Torch 2.11 cu128, NATTEN, 25 GB F3A-Basisgewichte, tmux-Server.",
+    swap: "Identische Laufzeitumgebung auf vast.ai, Colab und Modal."
+  },
+  {
+    id: "hf", x: 1034, y: 284, w: 182, h: 102,
+    fill: "#152522", stroke: "#34d399", tagColor: "#34d399", tag: "ARTEFAKT-BUS",
+    title: "Hugging Face Hub", sub: "Datasets & Checkpoints",
+    path: "Mario12355/*",
+    desc: "Zentrale Drehscheibe: nexarm_chess_v2_so101, nexarm_queenskiss_v1_so101, LoRA-Adapter & nexarm_pi05_queenskiss_expert_v2.",
+    swap: "Trennt Training-Ort komplett vom Inferenz-Ort."
+  },
+  {
+    id: "unidata", x: 1034, y: 414, w: 182, h: 92,
+    fill: "#152522", stroke: "#34d399", tagColor: "#34d399", tag: "OFFLINE NVME",
+    title: "Uni /data/raachmario", sub: "Models, Data, Outputs",
+    path: "/data/raachmario/",
+    desc: "Lokaler Spiegel auf dem Uni-Server (huggingface.co dort blockiert): lerobot/.venv, pi05_base, Tokenizer, Dataset, Checkpoints.",
+    swap: "Ermöglicht HF_HUB_OFFLINE=1 Training & Serving auf Slurm."
+  }
+];
+
+const EDGES = [
+  { id: "e_hw_cli", from: "hw", to: "client", type: "http", label: "30 Hz Obs/Act" },
+  { id: "e_sim_cli", from: "sim", to: "client", type: "http", label: "--sim / --fake" },
+  { id: "e_cal_cli", from: "calib", to: "client", type: "code", label: "--so101-mapping" },
+  { id: "e_cal_conv", from: "calib", to: "conv", type: "code", label: "Transform" },
+  { id: "e_conv_hf", from: "conv", to: "hf", type: "artifact", label: "*_so101 Push" },
+  { id: "e_cli_rep", from: "client", to: "replay", type: "code", label: "encode/predict" },
+  { id: "e_rep_con", from: "replay", to: "contract", type: "http", label: "Offline POST" },
+  { id: "e_cli_con", from: "client", to: "contract", type: "http", label: "Tunnel / HTTPS" },
+  { id: "e_con_srv", from: "contract", to: "server", type: "http", label: "FastAPI" },
+  { id: "e_srv_f3", from: "server", to: "p_flux3", type: "code", label: "default" },
+  { id: "e_srv_pi", from: "server", to: "p_pi05", type: "code", label: "--pi05" },
+  { id: "e_srv_mk", from: "server", to: "p_mock", type: "code", label: "--mock" },
+  { id: "e_p_uni", from: "p_pi05", to: "uni", type: "http", label: "serve_pi05.slurm" },
+  { id: "e_f3_vast", from: "p_flux3", to: "vast", type: "http", label: "deploy.py up" },
+  { id: "e_f3_mod", from: "p_flux3", to: "modal", type: "http", label: "modal_serve.py" },
+  { id: "e_mod_con", from: "modal", to: "contract", type: "http", label: "direktes HTTPS" },
+  { id: "e_vast_com", from: "vast", to: "common", type: "code", label: "Rezept" },
+  { id: "e_vast_set", from: "vast", to: "setup", type: "code", label: "provision" },
+  { id: "e_col_com", from: "colab", to: "common", type: "code", label: "Rezept" },
+  { id: "e_col_set", from: "colab", to: "setup", type: "code", label: "provision" },
+  { id: "e_mod_com", from: "modal", to: "common", type: "code", label: "Rezept" },
+  { id: "e_mod_set", from: "modal", to: "setup", type: "code", label: "Image+Vol" },
+  { id: "e_com_hf", from: "common", to: "hf", type: "artifact", label: "Data & Adapter" },
+  { id: "e_set_hf", from: "setup", to: "hf", type: "artifact", label: "F3A Weights" },
+  { id: "e_uni_nv", from: "uni", to: "unidata", type: "artifact", label: "Offline RW" },
+  { id: "e_hf_nv", from: "hf", to: "unidata", type: "artifact", label: "pscp / mirror" },
+  { id: "e_vast_hf", from: "vast", to: "hf", type: "artifact", label: "--adapter-repo" }
+];
+
+const PRESETS = {
+  all: {
+    title: "Gesamtarchitektur — Alle Module & Tauschgrenzen",
+    desc: "Alle Skripte in cloud/ und auf dem Uni-Server. Jede Schicht lässt sich einzeln austauschen, solange der HTTP-Vertrag (/health + /predict) stabil bleibt.",
+    nodes: NODES.map(n => n.id),
+    edges: EDGES.map(e => e.id),
+    cmd: "# Beliebige Kombi oben auswählen, um den exakten Start-Workflow zu sehen."
+  },
+  pi05_uni: {
+    title: "Pi0.5 × Uni-GPU (Slurm L20 + SSH-Tunnel + Laptop-Client)",
+    desc: "Aktuell fertig eingerichtet und getestet: Training auf voller L20 (15k Steps, 11.5 h), Inferenz auf halber L20 (--gres=shard:1, ~0.21 s/Plan) über SSH-Tunnel.",
+    nodes: ["hw", "calib", "client", "contract", "server", "p_pi05", "uni", "unidata", "hf"],
+    edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_pi", "e_p_uni", "e_uni_nv", "e_hf_nv"],
+    cmd: `# 1) Auf Uni-Server (ssh raachmario@10.14.17.180):
+sbatch ~/serve_pi05.slurm
+
+# 2) Auf Laptop (PowerShell Fenster 1 — Tunnel offen halten):
+ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180
+
+# 3) Auf Laptop (PowerShell Fenster 2 — erst ohne --execute testen!):
+uv run python cloud/client.py \\
+  --config examples/nexarm/inference.yaml \\
+  --no-resize --history 1 --plan-steps 32 \\
+  --so101-mapping calib/nexarm_to_so101.json \\
+  --task "Queens Kiss - Pick up the white pawn, knock over the black king with it, then pick up the king and toss it into the box." \\
+  --execute`
+  },
+  flux_vast: {
+    title: "FLUX 3 Action × vast.ai (RTX 5090 Training + Live-Serving)",
+    desc: "deploy.py orchestriert alles auf vast.ai: setup_remote.sh installiert LeRobot+NATTEN, lora_common trainiert LoRA, und `up` startet server.py (Flux3Model) inkl. automatischem SSH-Tunnel.",
+    nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "vast", "common", "setup", "hf"],
+    edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_vast", "e_vast_com", "e_vast_set", "e_com_hf", "e_set_hf", "e_vast_hf"],
+    cmd: `# Training auf gemieteter RTX 5090:
+uv run cloud/deploy.py train --dataset-repo Mario12355/nexarm_chess_v2_so101 --run chess_v2 --batch-size 1
+
+# Server + automatischen SSH-Tunnel auf Port 8000 starten:
+uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_chess_v2_so101_5k
+
+# Gleicher client.py (ohne --no-resize, da FLUX3 8x 256x256 erwartet):
+uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "move the white pawn from e2 to e4" --execute`
+  },
+  flux_colab: {
+    title: "FLUX 3 Action × Google Colab (Training in WSL -> HF Hub -> Serving)",
+    desc: "colab.py nutzt exakt dasselbe Rezept (lora_common + setup_remote.sh), läuft aber in WSL über google-colab-cli und pusht Checkpoints direkt nach Hugging Face. Zum Ausführen lädt z. B. vast.ai (--adapter-repo) den Adapter.",
+    nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "colab", "vast", "common", "setup", "hf"],
+    edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_vast", "e_col_com", "e_col_set", "e_com_hf", "e_set_hf", "e_vast_hf"],
+    cmd: `# Training in WSL Ubuntu:
+python3 cloud/colab.py train --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_flux3 --steps 5000 --stop-after
+
+# Adapter danach auf vast.ai (oder anderem Server) laden & per Tunnel bedienen:
+uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_qk_flux3
+uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "Queens Kiss - ..." --execute`
+  },
+  flux_modal: {
+    title: "FLUX 3 Action × Modal (Serverless Training + HTTPS Serving ohne Tunnel)",
+    desc: "modal_train.py und modal_serve.py teilen sich dasselbe Modal-Volume (25 GB F3A-Gewichte nur 1x). modal_serve.py lädt optional jeden LoRA-Adapter vom HF Hub (ohne Image-Rebuild) und exponiert server.py per HTTPS — client.py verhandelt history/resize automatisch über /health.",
+    nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "modal", "common", "setup", "hf"],
+    edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_mod", "e_mod_con", "e_mod_com", "e_mod_set", "e_com_hf", "e_set_hf"],
+    cmd: `# 1) Optional: FLUX3-LoRA Training auf Modal:
+modal deploy cloud/modal_train.py
+modal run cloud/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
+
+# 2) FLUX3 + LoRA auf Modal live deployen (kein Image-Rebuild beim Adapter-Wechsel!):
+$env:NEXARM_ADAPTER_REPO = "Mario12355/nexarm_lora_chess_v2_so101_5k"
+$env:NEXARM_API_TOKEN = "<optional-bearer-token>"
+modal deploy cloud/modal_serve.py
+# -> liefert z. B. https://<workspace>--nexarm-serve-flux3server-web.modal.run
+
+# 3) Derselbe client.py ohne SSH-Tunnel (auto-negotiation via /health):
+uv run python cloud/client.py --url https://<workspace>--nexarm-serve-flux3server-web.modal.run --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "move the white pawn from e2 to e4" --execute`
+  },
+  local_sim: {
+    title: "Lokal ohne Hardware — Mock-Server, MuJoCo-Sim & Offline-Replay",
+    desc: "Perfekt zum Testen von Pipeline-Änderungen: FakeRobot oder MuJoCo (sim.py) ersetzen den NexArm; Mock/SweepModel ersetzt die GPU; replay_eval.py misst Offline-MSE auf gespeicherten Episoden.",
+    nodes: ["sim", "calib", "client", "replay", "contract", "server", "p_mock"],
+    edges: ["e_sim_cli", "e_cal_cli", "e_cli_rep", "e_rep_con", "e_cli_con", "e_con_srv", "e_srv_mk"],
+    cmd: `# Terminal 1 — lokaler Mock-Server ohne GPU:
+uv run --with fastapi --with uvicorn cloud/server.py --mock-sweep
+
+# Terminal 2 — Client mit MuJoCo-Simulation (oder --fake-robot):
+uv run --with mujoco python cloud/client.py --sim third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/scene.xml --video outputs/sim.mp4 --execute`
+  }
+};
+
+const nodeById = Object.fromEntries(NODES.map(n => [n.id, n]));
+const svgNS = "http://www.w3.org/2000/svg";
+const edgesLayer = document.getElementById("edges-layer");
+const nodesLayer = document.getElementById("nodes-layer");
+
+function anchorPoint(node, other, isOut) {
+  const cx1 = node.x + node.w / 2, cy1 = node.y + node.h / 2;
+  const cx2 = other.x + other.w / 2, cy2 = other.y + other.h / 2;
+  if (Math.abs(cx1 - cx2) < 30) {
+    // Same column: connect top/bottom
+    return cy1 < cy2
+      ? [cx1, node.y + node.h]
+      : [cx1, node.y];
+  }
+  if (cx1 < cx2) {
+    return [node.x + node.w, cy1];
+  }
+  return [node.x, cy1];
+}
+
+function makePath(e) {
+  const a = nodeById[e.from], b = nodeById[e.to];
+  const [x1, y1] = anchorPoint(a, b, true);
+  const [x2, y2] = anchorPoint(b, a, false);
+  if (Math.abs(x1 - x2) < 40) {
+    const off = (e.id.length % 2 === 0 ? 18 : -18);
+    const mx = Math.max(x1, x2) + off;
+    return { d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`, lx: mx, ly: (y1 + y2) / 2 };
+  }
+  const dx = Math.abs(x2 - x1) * 0.45;
+  const c1x = x1 < x2 ? x1 + dx : x1 - dx;
+  const c2x = x1 < x2 ? x2 - dx : x2 + dx;
+  return {
+    d: `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`,
+    lx: (x1 + x2) / 2,
+    ly: (y1 + y2) / 2 - 5
+  };
+}
+
+const edgeEls = {};
+const edgeLabelEls = {};
+EDGES.forEach(e => {
+  const { d, lx, ly } = makePath(e);
+  const path = document.createElementNS(svgNS, "path");
+  path.setAttribute("d", d);
+  path.setAttribute("class", `edge ${e.type}`);
+  path.setAttribute("marker-end", `url(#arr-${e.type})`);
+  edgesLayer.appendChild(path);
+  edgeEls[e.id] = path;
+
+  const lbl = document.createElementNS(svgNS, "text");
+  lbl.setAttribute("x", lx);
+  lbl.setAttribute("y", ly);
+  lbl.setAttribute("text-anchor", "middle");
+  lbl.setAttribute("class", "edge-label");
+  lbl.textContent = e.label;
+  edgesLayer.appendChild(lbl);
+  edgeLabelEls[e.id] = lbl;
+});
+
+const nodeEls = {};
+NODES.forEach(n => {
+  const g = document.createElementNS(svgNS, "g");
+  g.setAttribute("class", "node");
+  g.setAttribute("data-id", n.id);
+
+  const rect = document.createElementNS(svgNS, "rect");
+  rect.setAttribute("class", "box");
+  rect.setAttribute("x", n.x);
+  rect.setAttribute("y", n.y);
+  rect.setAttribute("width", n.w);
+  rect.setAttribute("height", n.h);
+  rect.setAttribute("fill", n.fill);
+  rect.setAttribute("stroke", n.stroke);
+  g.appendChild(rect);
+
+  const tag = document.createElementNS(svgNS, "text");
+  tag.setAttribute("class", "tag");
+  tag.setAttribute("x", n.x + 10);
+  tag.setAttribute("y", n.y + 17);
+  tag.setAttribute("fill", n.tagColor);
+  tag.textContent = n.tag;
+  g.appendChild(tag);
+
+  const title = document.createElementNS(svgNS, "text");
+  title.setAttribute("class", "title");
+  title.setAttribute("x", n.x + 10);
+  title.setAttribute("y", n.y + 36);
+  title.textContent = n.title;
+  g.appendChild(title);
+
+  const sub = document.createElementNS(svgNS, "text");
+  sub.setAttribute("class", "sub");
+  sub.setAttribute("x", n.x + 10);
+  sub.setAttribute("y", n.y + 54);
+  sub.textContent = n.sub;
+  g.appendChild(sub);
+
+  g.addEventListener("click", () => selectNode(n.id));
+  nodesLayer.appendChild(g);
+  nodeEls[n.id] = g;
+});
+
+let currentPreset = "all";
+let selectedNode = "client";
+
+function applyPreset(key) {
+  currentPreset = key;
+  document.querySelectorAll("button.combo").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.preset === key);
+  });
+  const p = PRESETS[key];
+  const activeNodes = new Set(p.nodes);
+  const activeEdges = new Set(p.edges);
+  NODES.forEach(n => nodeEls[n.id].classList.toggle("dimmed", !activeNodes.has(n.id)));
+  EDGES.forEach(e => {
+    const on = activeEdges.has(e.id);
+    edgeEls[e.id].classList.toggle("dimmed", !on);
+    edgeEls[e.id].classList.toggle("active-hl", on && key !== "all");
+    edgeLabelEls[e.id].classList.toggle("dimmed", !on);
+  });
+  document.getElementById("combo-title").textContent = p.title;
+  document.getElementById("combo-desc").textContent = p.desc;
+  document.getElementById("combo-cmd").textContent = p.cmd;
+}
+
+function selectNode(id) {
+  selectedNode = id;
+  NODES.forEach(n => nodeEls[n.id].classList.toggle("selected", n.id === id));
+  const n = nodeById[id];
+  document.getElementById("insp-badge").textContent = n.tag;
+  document.getElementById("insp-path").textContent = n.path;
+  document.getElementById("insp-desc").innerHTML = `<b>${n.title}:</b> ${n.desc}`;
+
+  const inc = EDGES.filter(e => e.to === id).map(e => `<li><code>${nodeById[e.from].title}</code> (${e.label})</li>`);
+  const out = EDGES.filter(e => e.from === id).map(e => `<li><code>${nodeById[e.to].title}</code> (${e.label})</li>`);
+  document.getElementById("insp-in").innerHTML = inc.length ? inc.join("") : "<li>(Eingang / Hardware-Ursprung)</li>";
+  document.getElementById("insp-out").innerHTML = out.length ? out.join("") : "<li>(Endpunkt / Speicher)</li>";
+  document.getElementById("insp-swap").innerHTML = `<b>Austauschbarkeit:</b> ${n.swap}`;
+}
+
+document.querySelectorAll("button.combo").forEach(btn => {
+  btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+});
+
+applyPreset("all");
+selectNode("client");
+</script>
+</body>
+</html>

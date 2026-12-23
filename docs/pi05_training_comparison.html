@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pi0.5 — Trainingsvergleich (v2 vs. v3 vs. v4)</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a26;
+    --panel-2: #192233;
+    --border: #26334a;
+    --text: #e6edf7;
+    --muted: #93a4be;
+    --accent: #38bdf8;
+    --good: #22c55e;
+    --warn: #f59e0b;
+    --bad: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  h1 { margin: 0 0 6px; font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 0.95rem; margin: 0; }
+  .banner {
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fde68a;
+    padding: 11px 14px;
+    border-radius: 10px;
+    margin-bottom: 18px;
+    font-size: 0.9rem;
+  }
+  .banner.info {
+    background: rgba(56, 189, 248, 0.1);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-bottom: 6px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; flex: none; }
+  .card-main { font-size: 1.45rem; font-weight: 700; margin-bottom: 4px; }
+  .card-sub { font-size: 0.84rem; color: var(--muted); }
+  .pill {
+    display: inline-block;
+    font-size: 0.75rem;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-weight: 600;
+    margin-left: 6px;
+  }
+  .pill-good { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+  .pill-old { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+  .pill-live { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 18px;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; }
+  .ctrl-label { color: var(--muted); font-weight: 600; }
+  button.seg {
+    background: var(--panel-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 0.84rem;
+    cursor: pointer;
+    font-weight: 600;
+    transition: all 0.12s ease;
+  }
+  button.seg.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: #e0f2fe;
+    border-color: var(--accent);
+  }
+  input[type="range"] { accent-color: var(--accent); cursor: pointer; }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-left: auto;
+    font-size: 0.84rem;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .legend-item.off { opacity: 0.4; text-decoration: line-through; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .chart-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px 10px;
+    position: relative;
+  }
+  .chart-card.wide { grid-column: 1 / -1; }
+  .chart-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 8px;
+    gap: 12px;
+  }
+  .chart-title { font-size: 1rem; font-weight: 700; }
+  .chart-desc { font-size: 0.8rem; color: var(--muted); }
+  canvas {
+    width: 100%;
+    height: 310px;
+    display: block;
+    cursor: crosshair;
+  }
+  .chart-card.wide canvas { height: 350px; }
+  .tooltip {
+    position: fixed;
+    pointer-events: none;
+    background: rgba(11, 15, 23, 0.96);
+    border: 1px solid #3b4f73;
+    border-radius: 9px;
+    padding: 9px 11px;
+    font-size: 0.8rem;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.55);
+    z-index: 999;
+    display: none;
+    min-width: 205px;
+  }
+  .tt-x { font-weight: 700; color: #f8fafc; margin-bottom: 5px; border-bottom: 1px solid #26334a; padding-bottom: 4px; }
+  .tt-row { display: flex; justify-content: space-between; gap: 14px; margin: 2px 0; }
+  .tt-name { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .tt-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; color: var(--text); }
+  footer {
+    margin-top: 18px;
+    color: var(--muted);
+    font-size: 0.82rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  @media (max-width: 900px) {
+    .grid { grid-template-columns: 1fr; }
+    canvas, .chart-card.wide canvas { height: 270px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Pi0.5 — Trainingsverlauf & Vergleich (v2 vs. v3 vs. v4)</h1>
+      <p class="subtitle">Vergleich des gestern getesteten Modells (v2, Vision eingefroren) gegen die neuen Full-Vision-Runs auf Clean108</p>
+    </div>
+  </header>
+
+  <div class="banner"><strong>Hinweis zum Uni-Server:</strong> Der Uni-Server <code>10.14.17.180</code> war um 13:48 Uhr nicht erreichbar (wahrscheinlich kein Uni-WLAN/VPN aktiv). Gezeigt werden alle verifizierten Log-Messpunkte bis <strong>12:41 Uhr (2,50 Epochen, Loss 0,021)</strong>; <code>Job 421</code> läuft auf dem Server weiter (nächste Checkpoints <code>012000</code> ca. 14:55 Uhr, <code>015000</code> ca. 17:15 Uhr).</div>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="controls">
+    <div class="ctrl-group">
+      <span class="ctrl-label">X-Achse:</span>
+      <button class="seg active" data-x="epoch">Epochen</button>
+      <button class="seg" data-x="samples">Gesehene Samples</button>
+      <button class="seg" data-x="step">Steps</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Y-Skala:</span>
+      <button class="seg active" data-y="linear">Linear</button>
+      <button class="seg" data-y="log">Log</button>
+    </div>
+    <div class="ctrl-group" id="smooth-group">
+      <span class="ctrl-label">Glättung (EMA):</span>
+      <input type="range" id="emaRange" min="0" max="0.92" step="0.04" value="0.0" />
+      <span id="emaLabel">0%</span>
+    </div>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="grid" id="chartsGrid"></div>
+
+  <footer>
+    <span>Quelle: Verifizierte Slurm-Log-Messpunkte von Job 374 (v2), Job 403 (v3) und Job 417/421 (v4)</span>
+    <span>Hover über beliebigen Punkt für exakten Vergleich &middot; Klick auf Legende blendet Kurven ein/aus</span>
+  </footer>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const CONFIG = {"defaultEma":0.0,"showEma":false,"cards":[{"label":"Gestern getestet (v2 expert_only)","color":"#f59e0b","badge":"Vision eingefroren","badgeClass":"pill-old","main":"Loss 0.041 (Ende 4,47 Ep.)","sub":"15.000 Steps &middot; 240.000 Samples &middot; alte v1-Daten (93 Ep.), nur Action-Expert trainiert"},{"label":"Neu: v3 Warm-Start Full-Vision","color":"#a855f7","badge":"Fertig (0,82 Ep.)","badgeClass":"pill-old","main":"Loss 0.038","sub":"6.000 Steps ab v2 &middot; 48.000 Samples &middot; alle 4,14B Params auf Clean108 + Augmentierung"},{"label":"Neu: v4 ab pi05_base Full-Vision","color":"#22c55e","badge":"Stand 12:41 Uhr (l\u00e4uft weiter)","badgeClass":"pill-live","main":"Loss 0.021 (-49% vs v2!)","sub":"Bis 9.150 Steps (2,50 Ep.) dokumentiert &middot; alle 4,14B Params &middot; Checkpoints 3k, 6k, 9k sicher"}],"series":[{"id":"pi_v2","name":"Gestern: v2 (expert_only, Vision frozen, 4.47 Ep.)","short":"Gestern v2","color":"#f59e0b","dashed":true,"points":[{"step":50,"samples":800,"epoch":0.01,"loss":0.341,"grdn":0.772,"lr":1.3e-06},{"step":3000,"samples":48000,"epoch":0.89,"loss":0.057,"grdn":0.353,"lr":2.3e-05},{"step":6000,"samples":96000,"epoch":1.79,"loss":0.048,"grdn":0.379,"lr":1.7e-05},{"step":9000,"samples":144000,"epoch":2.68,"loss":0.044,"grdn":0.343,"lr":1e-05},{"step":12000,"samples":192000,"epoch":3.57,"loss":0.046,"grdn":0.382,"lr":4.7e-06},{"step":14950,"samples":239200,"epoch":4.45,"loss":0.041,"grdn":0.383,"lr":2.5e-06},{"step":15000,"samples":240000,"epoch":4.47,"loss":0.041,"grdn":0.38,"lr":2.5e-06}]},{"id":"pi_v3","name":"Neu: v3 (Warm-Start ab v2, Full-Vision, 0.82 Ep.)","short":"Neu v3","color":"#a855f7","width":2.4,"points":[{"step":25,"samples":200,"epoch":0.003,"loss":0.055,"grdn":0.984,"lr":7e-07},{"step":500,"samples":4000,"epoch":0.07,"loss":0.048,"grdn":0.824,"lr":9.9e-06},{"step":1000,"samples":8000,"epoch":0.14,"loss":0.051,"grdn":0.65,"lr":9.4e-06},{"step":1500,"samples":12000,"epoch":0.2,"loss":0.044,"grdn":0.567,"lr":8.7e-06},{"step":2000,"samples":16000,"epoch":0.27,"loss":0.048,"grdn":0.569,"lr":7.8e-06},{"step":2500,"samples":20000,"epoch":0.34,"loss":0.042,"grdn":0.515,"lr":6.7e-06},{"step":3000,"samples":24000,"epoch":0.41,"loss":0.044,"grdn":0.541,"lr":5.5e-06},{"step":3500,"samples":28000,"epoch":0.48,"loss":0.041,"grdn":0.499,"lr":4.4e-06},{"step":4000,"samples":32000,"epoch":0.55,"loss":0.039,"grdn":0.549,"lr":3.3e-06},{"step":4500,"samples":36000,"epoch":0.61,"loss":0.043,"grdn":0.519,"lr":2.3e-06},{"step":5000,"samples":40000,"epoch":0.68,"loss":0.04,"grdn":0.504,"lr":1.6e-06},{"step":5500,"samples":44000,"epoch":0.75,"loss":0.045,"grdn":0.66,"lr":1.2e-06},{"step":6000,"samples":48000,"epoch":0.82,"loss":0.038,"grdn":0.476,"lr":1e-06}]},{"id":"pi_v4","name":"Neu: v4 (frisch ab Base, Full-Vision, bis 12:41 Uhr)","short":"Neu v4","color":"#22c55e","width":2.8,"points":[{"step":25,"samples":400,"epoch":0.01,"loss":0.326,"grdn":5.438,"lr":7e-07},{"step":300,"samples":4800,"epoch":0.08,"loss":0.088,"grdn":1.024,"lr":1.4e-05},{"step":325,"samples":5200,"epoch":0.09,"loss":0.083,"grdn":1.042,"lr":1.6e-05},{"step":350,"samples":5600,"epoch":0.1,"loss":0.076,"grdn":0.877,"lr":1.7e-05},{"step":700,"samples":11200,"epoch":0.19,"loss":0.058,"grdn":0.544,"lr":2.5e-05},{"step":750,"samples":12000,"epoch":0.2,"loss":0.056,"grdn":0.513,"lr":2.5e-05},{"step":1000,"samples":16000,"epoch":0.27,"loss":0.057,"grdn":0.508,"lr":2.5e-05},{"step":2000,"samples":32000,"epoch":0.55,"loss":0.047,"grdn":0.401,"lr":2.4e-05},{"step":3000,"samples":48000,"epoch":0.82,"loss":0.043,"grdn":0.378,"lr":2.4e-05},{"step":4000,"samples":64000,"epoch":1.09,"loss":0.033,"grdn":0.358,"lr":2.2e-05},{"step":5000,"samples":80000,"epoch":1.37,"loss":0.034,"grdn":0.35,"lr":2.1e-05},{"step":6000,"samples":96000,"epoch":1.64,"loss":0.029,"grdn":0.369,"lr":1.9e-05},{"step":7000,"samples":112000,"epoch":1.91,"loss":0.025,"grdn":0.358,"lr":1.8e-05},{"step":8000,"samples":128000,"epoch":2.19,"loss":0.024,"grdn":0.349,"lr":1.6e-05},{"step":8625,"samples":138000,"epoch":2.36,"loss":0.023,"grdn":0.353,"lr":1.5e-05},{"step":8675,"samples":138800,"epoch":2.37,"loss":0.021,"grdn":0.34,"lr":1.4e-05},{"step":9025,"samples":144400,"epoch":2.47,"loss":0.024,"grdn":0.356,"lr":1.4e-05},{"step":9075,"samples":145200,"epoch":2.48,"loss":0.021,"grdn":0.334,"lr":1.4e-05},{"step":9100,"samples":145600,"epoch":2.49,"loss":0.022,"grdn":0.371,"lr":1.4e-05},{"step":9125,"samples":146000,"epoch":2.5,"loss":0.021,"grdn":0.353,"lr":1.3e-05},{"step":9150,"samples":146400,"epoch":2.5,"loss":0.023,"grdn":0.33,"lr":1.3e-05}]}],"markers":[{"epoch":0.82,"samples":48000,"step":3000,"label":"v4 Ckpt 3k / Ende v3","color":"#a855f7"},{"epoch":1.64,"samples":96000,"step":6000,"label":"v4 Ckpt 6k","color":"#22c55e"},{"epoch":2.46,"samples":144000,"step":9000,"label":"v4 Ckpt 9k","color":"#22c55e"}],"charts":[{"metric":"loss","title":"Training Loss (Pi0.5 Flow-Matching Action Loss)","desc":"Tipp: Oben auf 'Log' schalten, um den Unterschied 0.041 vs. 0.021 noch klarer zu sehen","wide":true,"noSmooth":true},{"metric":"grdn","title":"Gradient Norm","desc":"Stabilit\u00e4t der Updates","wide":false,"noSmooth":true},{"metric":"lr","title":"Learning Rate","desc":"Cosine-Decay-Schedule","wide":false,"noSmooth":true}]};
+
+let state = {
+  xKey: "epoch",
+  yScale: "linear",
+  ema: CONFIG.defaultEma,
+  hidden: new Set(),
+  hoverX: null,
+};
+
+function fmtNum(v, digits = 3) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "-";
+  if (Math.abs(v) > 0 && Math.abs(v) < 0.001) return v.toExponential(2);
+  return Number(v).toFixed(digits);
+}
+
+function fmtCompact(v) {
+  if (v >= 1000000) return (v / 1000000).toFixed(2) + "M";
+  if (v >= 1000) return (v / 1000).toFixed(1) + "k";
+  return String(Math.round(v));
+}
+
+function computeEma(values, alpha) {
+  if (!alpha || alpha <= 0) return values.slice();
+  const out = [];
+  let prev = values[0];
+  for (let i = 0; i < values.length; i++) {
+    prev = alpha * prev + (1 - alpha) * values[i];
+    out.push(prev);
+  }
+  return out;
+}
+
+function renderCards() {
+  const el = document.getElementById("cards");
+  el.innerHTML = CONFIG.cards.map(c => `
+    <div class="card">
+      <div class="card-title"><span class="dot" style="background:${c.color}"></span>${c.label}${c.badge ? `<span class="pill ${c.badgeClass}">${c.badge}</span>` : ""}</div>
+      <div class="card-main">${c.main}</div>
+      <div class="card-sub">${c.sub}</div>
+    </div>
+  `).join("");
+}
+
+function renderLegend() {
+  const el = document.getElementById("legend");
+  el.innerHTML = CONFIG.series.map(s => `
+    <div class="legend-item ${state.hidden.has(s.id) ? "off" : ""}" data-id="${s.id}">
+      <span class="dot" style="background:${s.color}"></span>
+      <span>${s.name}</span>
+    </div>
+  `).join("");
+  el.querySelectorAll(".legend-item").forEach(item => {
+    item.onclick = () => {
+      const id = item.dataset.id;
+      if (state.hidden.has(id)) state.hidden.delete(id);
+      else state.hidden.add(id);
+      renderLegend();
+      drawAll();
+    };
+  });
+}
+
+function buildCharts() {
+  const grid = document.getElementById("chartsGrid");
+  grid.innerHTML = CONFIG.charts.map(ch => `
+    <div class="chart-card ${ch.wide ? "wide" : ""}">
+      <div class="chart-head">
+        <span class="chart-title">${ch.title}</span>
+        <span class="chart-desc">${ch.desc}</span>
+      </div>
+      <canvas id="cv_${ch.metric}"></canvas>
+    </div>
+  `).join("");
+
+  CONFIG.charts.forEach(ch => {
+    const cv = document.getElementById("cv_" + ch.metric);
+    cv.addEventListener("mousemove", e => handleHover(e, ch, cv));
+    cv.addEventListener("mouseleave", () => {
+      state.hoverX = null;
+      document.getElementById("tooltip").style.display = "none";
+      drawAll();
+    });
+  });
+}
+
+function getBounds(ch) {
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  const activeSeries = CONFIG.series.filter(s => !state.hidden.has(s.id));
+  for (const s of activeSeries) {
+    const rawVals = s.points.map(p => p[ch.metric]).filter(v => v !== undefined && v !== null);
+    const smoothed = ch.noSmooth ? rawVals : computeEma(rawVals, state.ema);
+    s.points.forEach((p, idx) => {
+      const xv = p[state.xKey];
+      const yv = smoothed[idx];
+      if (yv === undefined || yv === null) return;
+      if (state.yScale === "log" && yv <= 0) return;
+      if (xv < xMin) xMin = xv;
+      if (xv > xMax) xMax = xv;
+      if (yv < yMin) yMin = yv;
+      if (yv > yMax) yMax = yv;
+    });
+  }
+  if (!Number.isFinite(xMin)) return { xMin: 0, xMax: 1, yMin: 0, yMax: 1 };
+  if (xMin === xMax) { xMin -= 0.1; xMax += 0.1; }
+  if (state.yScale === "log") {
+    yMin = Math.max(1e-8, yMin * 0.85);
+    yMax = yMax * 1.15;
+  } else {
+    const span = Math.max(1e-6, yMax - yMin);
+    yMin = Math.max(0, yMin - span * 0.08);
+    yMax = yMax + span * 0.10;
+  }
+  return { xMin, xMax, yMin, yMax };
+}
+
+function drawChart(ch) {
+  const cv = document.getElementById("cv_" + ch.metric);
+  const dpr = window.devicePixelRatio || 1;
+  const rect = cv.getBoundingClientRect();
+  cv.width = Math.round(rect.width * dpr);
+  cv.height = Math.round(rect.height * dpr);
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width, h = rect.height;
+  const pad = { l: 62, r: 18, t: 14, b: 34 };
+  const pw = w - pad.l - pad.r;
+  const ph = h - pad.t - pad.b;
+
+  const { xMin, xMax, yMin, yMax } = getBounds(ch);
+  const toX = x => pad.l + ((x - xMin) / (xMax - xMin)) * pw;
+  const toY = y => {
+    if (state.yScale === "log") {
+      const ly = (Math.log10(Math.max(y, 1e-8)) - Math.log10(yMin)) / (Math.log10(yMax) - Math.log10(yMin));
+      return pad.t + ph - ly * ph;
+    }
+    return pad.t + ph - ((y - yMin) / (yMax - yMin)) * ph;
+  };
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Grid + Y ticks
+  ctx.strokeStyle = "#1f2a3e";
+  ctx.fillStyle = "#8aa0bf";
+  ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  const yTicks = 5;
+  for (let i = 0; i <= yTicks; i++) {
+    let val;
+    if (state.yScale === "log") {
+      const lMin = Math.log10(yMin), lMax = Math.log10(yMax);
+      val = Math.pow(10, lMin + (i / yTicks) * (lMax - lMin));
+    } else {
+      val = yMin + (i / yTicks) * (yMax - yMin);
+    }
+    const y = toY(val);
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(w - pad.r, y);
+    ctx.stroke();
+    ctx.fillText(fmtNum(val, val >= 1 ? 2 : 3), pad.l - 8, y);
+  }
+
+  // X ticks
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  const xTicks = 6;
+  for (let i = 0; i <= xTicks; i++) {
+    const val = xMin + (i / xTicks) * (xMax - xMin);
+    const x = toX(val);
+    ctx.beginPath();
+    ctx.moveTo(x, pad.t);
+    ctx.lineTo(x, pad.t + ph);
+    ctx.stroke();
+    const label = state.xKey === "epoch" ? val.toFixed(2) + " ep" : fmtCompact(val);
+    ctx.fillText(label, x, pad.t + ph + 8);
+  }
+
+  // Reference vertical markers
+  if (CONFIG.markers) {
+    for (const mk of CONFIG.markers) {
+      const mx = mk[state.xKey];
+      if (mx === undefined || mx < xMin || mx > xMax) continue;
+      const px = toX(mx);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = mk.color || "rgba(148,163,184,0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(px, pad.t);
+      ctx.lineTo(px, pad.t + ph);
+      ctx.stroke();
+      ctx.fillStyle = mk.color || "#94a3b8";
+      ctx.font = "10.5px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(mk.label, Math.min(px + 4, w - pad.r - 85), pad.t + 4);
+      ctx.restore();
+    }
+  }
+
+  // Series
+  const activeSeries = CONFIG.series.filter(s => !state.hidden.has(s.id));
+  for (const s of activeSeries) {
+    const pts = s.points.filter(p => p[ch.metric] !== undefined && p[ch.metric] !== null);
+    if (!pts.length) continue;
+    const rawVals = pts.map(p => p[ch.metric]);
+    const smoothed = ch.noSmooth ? rawVals : computeEma(rawVals, state.ema);
+
+    // Optional faint raw curve when smoothing > 0 and dense data
+    if (!ch.noSmooth && state.ema > 0.01 && pts.length > 40) {
+      ctx.save();
+      ctx.strokeStyle = s.color;
+      ctx.globalAlpha = 0.16;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < pts.length; i++) {
+        if (state.yScale === "log" && rawVals[i] <= 0) continue;
+        const px = toX(pts[i][state.xKey]), py = toY(rawVals[i]);
+        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width || 2.3;
+    if (s.dashed) ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i < pts.length; i++) {
+      if (state.yScale === "log" && smoothed[i] <= 0) continue;
+      const px = toX(pts[i][state.xKey]), py = toY(smoothed[i]);
+      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Draw dots for sparse datasets (Pi0.5)
+    if (pts.length <= 35) {
+      ctx.fillStyle = s.color;
+      for (let i = 0; i < pts.length; i++) {
+        if (state.yScale === "log" && smoothed[i] <= 0) continue;
+        const px = toX(pts[i][state.xKey]), py = toY(smoothed[i]);
+        ctx.beginPath();
+        ctx.arc(px, py, 3.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Crosshair on hover
+  if (state.hoverX !== null && state.hoverX >= xMin && state.hoverX <= xMax) {
+    const cx = toX(state.hoverX);
+    ctx.save();
+    ctx.strokeStyle = "rgba(226, 232, 240, 0.4)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx, pad.t);
+    ctx.lineTo(cx, pad.t + ph);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function handleHover(e, ch, cv) {
+  const rect = cv.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const padL = 62, padR = 18;
+  const pw = rect.width - padL - padR;
+  if (mx < padL || mx > rect.width - padR) {
+    document.getElementById("tooltip").style.display = "none";
+    return;
+  }
+  const { xMin, xMax } = getBounds(ch);
+  const xVal = xMin + ((mx - padL) / pw) * (xMax - xMin);
+  state.hoverX = xVal;
+  drawAll();
+
+  const activeSeries = CONFIG.series.filter(s => !state.hidden.has(s.id));
+  const rows = [];
+  for (const s of activeSeries) {
+    const pts = s.points.filter(p => p[ch.metric] !== undefined && p[ch.metric] !== null);
+    if (!pts.length) continue;
+    const rawVals = pts.map(p => p[ch.metric]);
+    const smoothed = ch.noSmooth ? rawVals : computeEma(rawVals, state.ema);
+    let bestIdx = 0, bestDist = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.abs(pts[i][state.xKey] - xVal);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+    const p = pts[bestIdx];
+    const xDistFrac = bestDist / Math.max(1e-6, xMax - xMin);
+    if (xDistFrac > 0.12) continue;
+    rows.push({
+      name: s.short || s.name,
+      color: s.color,
+      val: smoothed[bestIdx],
+      raw: rawVals[bestIdx],
+      step: p.step,
+      epoch: p.epoch,
+      samples: p.samples,
+    });
+  }
+
+  const tt = document.getElementById("tooltip");
+  if (!rows.length) {
+    tt.style.display = "none";
+    return;
+  }
+  const xTitle = state.xKey === "epoch"
+    ? `${xVal.toFixed(2)} Epochen`
+    : state.xKey === "samples"
+      ? `${fmtCompact(xVal)} Samples`
+      : `Step ${Math.round(xVal)}`;
+  tt.innerHTML = `<div class="tt-x">${ch.title} &middot; ${xTitle}</div>` + rows.map(r => `
+    <div class="tt-row">
+      <span class="tt-name"><span class="dot" style="background:${r.color};width:8px;height:8px"></span>${r.name} (s:${r.step})</span>
+      <span class="tt-val">${fmtNum(r.val, 4)}</span>
+    </div>
+  `).join("");
+  tt.style.display = "block";
+  const tx = Math.min(e.clientX + 16, window.innerWidth - 250);
+  const ty = Math.min(e.clientY + 14, window.innerHeight - 160);
+  tt.style.left = tx + "px";
+  tt.style.top = ty + "px";
+}
+
+function drawAll() {
+  CONFIG.charts.forEach(drawChart);
+}
+
+document.querySelectorAll("button.seg[data-x]").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("button.seg[data-x]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.xKey = btn.dataset.x;
+    drawAll();
+  };
+});
+
+document.querySelectorAll("button.seg[data-y]").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("button.seg[data-y]").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.yScale = btn.dataset.y;
+    drawAll();
+  };
+});
+
+const emaRange = document.getElementById("emaRange");
+const emaLabel = document.getElementById("emaLabel");
+if (!CONFIG.showEma) {
+  document.getElementById("smooth-group").style.display = "none";
+}
+emaRange.oninput = () => {
+  state.ema = parseFloat(emaRange.value);
+  emaLabel.textContent = Math.round(state.ema * 100) + "%";
+  drawAll();
+};
+
+window.addEventListener("resize", drawAll);
+renderCards();
+renderLegend();
+buildCharts();
+drawAll();
+</script>
+</body>
+</html>
