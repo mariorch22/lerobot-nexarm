@@ -4,7 +4,7 @@ robot:
   type: nexarm_follower
   id: follower
   calibration_dir: calibration/follower
-  port: COM13
+  port: COM3
   baudrate: 1000000
   use_degrees: true
   disable_torque_on_disconnect: false
@@ -29,8 +29,8 @@ teleop:
   id: leader
   calibration_dir: calibration/leader
   follower_calibration_path: calibration/follower/follower.json
-  port: COM14
+  port: COM5
   baudrate: 1000000
   use_degrees: true
-display_data: false
+display_data: true
 fps: 30
