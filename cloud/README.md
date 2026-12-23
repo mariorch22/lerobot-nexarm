@@ -1,7 +1,7 @@
 # Cloud Training & Inference (`cloud/`)
 
 Modular cloud stack for **FLUX 3 Action (F3A)** LoRA fine-tuning and remote inference for the NexArm.
-Both **vast.ai** and **Google Colab** share the same provisioning script (`setup_remote.sh`), LoRA training recipe, Hugging Face dataset downloader, and log parser (`lora_common.py`).
+**vast.ai**, **Google Colab**, and **Modal** share the same F3A setup pins (`setup_remote.sh`) and LoRA training recipe (`lora_common.py`), while `server.py` + `client.py` communicate over `/health` + `/predict`.
 
 ## Architecture
 
@@ -10,17 +10,23 @@ flowchart LR
     Core["Shared Core (lora_common + setup_remote)"]
     Vast["vast.ai (deploy.py)"]
     Colab["Colab (colab.py)"]
-    Train["LoRA Training"]
-    Server["server.py (:8000)"]
+    ModalT["Modal Train (modal_train.py)"]
+    ModalS["Modal Serve (modal_serve.py)"]
+    Train["LoRA Training (HF Hub)"]
+    Server["server.py (FastAPI)"]
     Client["client.py / replay_eval.py"]
 
     Core --> Vast
     Core --> Colab
+    Core --> ModalT
+    Core --> ModalS
     Vast --> Train
     Colab --> Train
+    ModalT --> Train
     Vast -.->|"SSH tunnel"| Server
+    ModalS -->|"HTTPS @modal.asgi_app"| Server
     Train -->|"adapter"| Server
-    Client <-->|"HTTP /predict"| Server
+    Client <-->|"HTTP / HTTPS (/health, /predict)"| Server
 ```
 
 ## Components
@@ -31,8 +37,10 @@ flowchart LR
 | `setup_remote.sh` | GPU host | Idempotent setup at pinned LeRobot commit (`2f05d8f6...`), Torch 2.11 cu128, NATTEN, ~25 GB F3A weights |
 | `deploy.py` | Windows / Linux | vast.ai orchestrator: rent/reuse RTX 5090, resumable SHA-256 uploads, SSH tunnel, LoRA training, `logs`/`curves`/`fetch`/`down` |
 | `colab.py` | WSL / Linux / macOS | Google Colab CLI orchestrator (`google-colab-cli`): GPU fallback (`A100,G4`), single-exec LoRA training, HF Hub checkpoint/log upload, `curves`/`status`/`stop` |
-| `server.py` | GPU host | Stateless FastAPI `/health` and `/predict` (`127.0.0.1:8000`), optional PEFT LoRA adapter, `--mock` / `--mock-sweep` |
-| `client.py` | Laptop | 30 Hz control loop with 8-tick history, dry-run default, drift/jump/travel safety guards, real follower, `--sim`, or `--fake-robot` |
+| `modal_train.py` | Windows / Linux (Modal) | Serverless F3A LoRA training on Modal (`A100-80GB`/`H100`/`L40S`) with persistent `nexarm-lora-workspace` volume |
+| `modal_serve.py` | Windows / Linux (Modal) | Serverless F3A (+ optional HF LoRA adapter) HTTPS inference via `@modal.asgi_app()`, auto-scaled to zero |
+| `server.py` | GPU host / Modal | Stateless FastAPI `/health` and `/predict` (`Flux3Model`, `Pi05Model`, `--mock` / `--mock-sweep`), optional Bearer auth (`NEXARM_API_TOKEN`) |
+| `client.py` | Laptop | 30 Hz control loop with `/health` auto-negotiation (`history`, `plan_steps`, resize), dry-run default, drift/jump/travel guards, `--auth-token` |
 | `sim.py` | Laptop | MuJoCo NexArm stand-in for `client.py --sim` (uses external MJCF model under `third_party/`) |
 | `replay_eval.py` | Laptop | Offline evaluation comparing model 32-step plans against recorded human actions (`model` vs `hold`) |
 | `lab13.py` | Windows / Linux | Separate coursework ACT training script on vast.ai RTX 4090 (independent of F3A) |
@@ -109,9 +117,38 @@ uv run cloud/deploy.py down --destroy  # delete instance and disk
 - Training and serving never run at the same time (mutually guarded via `tmux` sessions `train` and `f3a`).
 - Uploads resume automatically at the last remote byte and verify SHA-256 before extraction. If Windows OpenSSH drops uploads, set `$env:NEXARM_SSH_PATH = 'C:\Program Files\Git\usr\bin\ssh.exe'`.
 
+## Option C — Training & HTTPS Serving on Modal (`modal_train.py` & `modal_serve.py`)
+
+Both scripts reuse the shared persistent Modal Volume `nexarm-lora-workspace` so the ~25 GB F3A base weights are downloaded only once. Swapping `NEXARM_ADAPTER_REPO` or `NEXARM_API_TOKEN` updates Modal Secrets only and does **not** rebuild the container image.
+
+```powershell
+# One-time setup:
+uv tool install modal && modal setup
+
+# LoRA training on Modal:
+modal deploy cloud/modal_train.py
+modal run cloud/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
+
+# Serve F3A base or an HF LoRA adapter over direct HTTPS (no SSH tunnel needed):
+$env:NEXARM_ADAPTER_REPO = "Mario12355/nexarm_lora_chess_v2_so101_5k"
+$env:NEXARM_API_TOKEN = "<your-secret-token>"   # optional Bearer auth (or put in cloud/.env)
+modal deploy cloud/modal_serve.py
+
+# Point the exact same client.py at the Modal URL (--auth-token or $env:NEXARM_API_TOKEN):
+uv run python cloud/client.py `
+  --url https://<workspace>--nexarm-serve-flux3server-web.modal.run `
+  --config examples/nexarm/inference.yaml `
+  --so101-mapping calib/nexarm_to_so101.json `
+  --task "move the white pawn from e2 to e4"
+
+# Stop billing / check logs:
+modal app logs nexarm-serve
+modal app stop nexarm-serve
+```
+
 ## Running the Client & Offline Eval
 
-All clients connect to `http://127.0.0.1:8000` (real server behind tunnel, or local mock `uv run cloud/server.py --mock`).
+All clients connect to `--url` (default `http://127.0.0.1:8000`, e.g. SSH tunnel to vast.ai/Uni-GPU or direct HTTPS `https://...modal.run`). `client.py` reads `GET /health` to auto-negotiate `history`, `plan_steps`, and image resizing (`256x256` for FLUX 3 Action vs native resolution for Pi0.5) unless overridden on the CLI. Pass `--auth-token` (or set `NEXARM_API_TOKEN`) for Bearer-protected HTTPS endpoints.
 
 ```powershell
 # 1. End-to-end tunnel check without hardware
