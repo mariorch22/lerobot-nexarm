@@ -1,333 +1,318 @@
 # lerobot-nexarm
 
-Standalone-LeRobot-Plugin für den Hiwonder NexArm mit HX-30HM-Servos:
-CommProtocol-Motorbus, `nexarm_follower` und `nexarm_leader`. Upstream-LeRobot
-bleibt unverändert. Ziel ist ausschließlich Commit
+A standalone LeRobot plugin for the Hiwonder NexArm with HX-30HM servos. It provides
+a CommProtocol motor bus, `nexarm_follower` and `nexarm_leader`, and leaves upstream
+LeRobot untouched. It targets exactly one commit:
 `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`.
 
-Der Python-Distributionsname ist **`lerobot_robot_nexarm`**: Dieses Präfix benötigt
-die Plugin-Erkennung am Pin. Ein Import registriert beide Gerätetypen.
-Die Hardware wurde von diesem Agenten weder verbunden noch bewegt; die automatische
-Prüfung arbeitet ausschließlich mit Serial-/Kamera-Mocks.
-Quellenvergleich, Entscheidungen und Grenzen stehen in [PORTING_NOTES.md](PORTING_NOTES.md).
+The Python distribution name is **`lerobot_robot_nexarm`**. Plugin discovery at the
+pinned commit needs this prefix. Importing the package registers both device types.
+The agent that wrote this package never connected or moved the hardware; the
+automated tests run against serial and camera mocks only.
+Source comparison, decisions and limits are in [PORTING_NOTES.md](PORTING_NOTES.md).
 
-## Installation unter Windows mit uv und Python 3.12
+## Installation on Windows with uv and Python 3.12
 
-PowerShell im vorhandenen Repo `lerobot-nexarm`:
+In PowerShell, inside the existing `lerobot-nexarm` repo:
 
 ```powershell
 uv venv --python 3.12
-# Für den Paketbau werden die Upstream-LFS-Testbilder nicht benötigt.
+# The upstream LFS test images are not needed to build the package.
 $env:GIT_LFS_SKIP_SMUDGE = "1"
 uv pip install "lerobot[core_scripts] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035"
 uv pip install -e .
-# Entwicklerabhängigkeiten und reproduzierbare Umgebung:
+# Dev dependencies and a reproducible environment:
 uv sync --locked
 uv run pytest
 ```
 
-Eine Aktivierung ist mit `uv run` nicht nötig. Optional:
-`.\.venv\Scripts\Activate.ps1`. Weder `hiwonder-fork` noch `old/finsh` zusätzlich
-in diese Umgebung installieren: Beide verwenden denselben Importnamen `lerobot`.
-`core_scripts` stellt die Abhängigkeiten für die Standard-CLIs bereit.
+With `uv run` you don't need to activate the venv. If you want to:
+`.\.venv\Scripts\Activate.ps1`. Do not install `hiwonder-fork` or `old/finsh` into
+the same environment, since both use the import name `lerobot`.
+`core_scripts` pulls in the dependencies of the standard CLIs.
 
-Auf dem späteren GPU-Server ergänzt `uv sync --locked --extra cloud` das
-Upstream-Extra `flux3` **am selben Git-Commit**. Das Plugin lädt selbst keine Modelle.
+On the GPU server, `uv sync --locked --extra cloud` adds the upstream `flux3` extra
+**at the same git commit**. The plugin itself never loads a model.
 
-## Ports und Kameras bestimmen
+## Finding ports and cameras
 
-Diese Befehle führen Menschen bei der Hardwareeinrichtung aus:
+A human runs these during hardware setup:
 
 ```powershell
 uv run lerobot-find-port
 uv run lerobot-find-cameras opencv
 ```
 
-Die Beispiele verwenden die aktuell vom Nutzer zugeordneten Ports: Follower
-`COM13`, Leader `COM14`. Für andere Anschlüsse erneut bestimmen; Kameraindizes
-`1`/`2` sind Platzhalter. `lerobot-find-port` ist ein allgemeines Enumerationstool ohne
-`--robot.type`. Während des Betriebs dürfen Hiwonders PC-Tool und serielle Monitore
-den betreffenden Port nicht gleichzeitig belegen.
+The examples use the ports last assigned on our setup: follower `COM13`, leader
+`COM14`. Look them up again if you plug in differently; camera indices `1`/`2` are
+placeholders. `lerobot-find-port` is a generic enumeration tool and takes no
+`--robot.type`. While the arm runs, Hiwonder's PC tool and serial monitors must not
+hold the same port.
 
-Die Beispiele konfigurieren `scene` (feste Außenkamera) und `wrist` mit 640×480 bei 30 fps und `MJPG`.
-`fourcc`, Indizes und Namen sind frei konfigurierbar; nach einer Namensänderung auch
-Dataset-/Policy-Zuordnung prüfen. Für den untersuchten F3A-SO-101-Checkpoint heißt
-die Außenkamera `scene`; die Beispiele verwenden diesen Namen deshalb direkt.
+The examples configure `scene` (fixed external camera) and `wrist` at 640×480,
+30 fps, `MJPG`. `fourcc`, indices and names are all configurable; after renaming a
+camera, check the dataset and policy mapping too. The F3A SO-101 checkpoint we
+checked calls the external camera `scene`, so the examples use that name directly.
 
-## Direkt teleoperieren wie mit old, ohne Kalibrierdialog
+## Raw teleoperation like in `old`, without the calibration dialog
 
-Für den ersten Test mit dem Leader gibt es denselben Rohwert-Ablauf wie in old.
-Im neuen Repo starten; die zuletzt zugeordneten Ports sind Follower COM13 und
-Leader COM14:
+For the first test with the leader there is the same raw-value flow as in `old`.
+Run it from this repo; the ports last assigned were follower COM13 and leader COM14:
 
 ```powershell
 uv run --locked python scripts/teleoperate_raw.py --follower-port=COM13 --leader-port=COM14
 ```
 
-**Der Aufruf kann den Arm bewegen.** Der Leader erhält Torque-off, der Follower
-Bridge-on und Torque-on, genau wie im alten normalen Teleoperationsbetrieb.
-Es werden zuerst Follower- und Leader-Positionen gelesen, dann die unveränderte
-Schulterspiegelung und Greiferformel angewandt und Rohziele gesendet. Die zusätzliche
-Positionsabfrage nach jedem Write bleibt erhalten. Ohne `--camera-config` werden
-keine Kameras geöffnet. Keine Kalibrierungsdateien, kein Modell und keine
-Aufzeichnung. Default sind 30 Hz;
-optional etwa `--fps=20 --duration=10`. Strg+C beendet den Lauf, sendet den
-Bridge-Ausgangsbefehl und schließt beide Ports. Wie bei old wird beim Trennen
-kein zusätzlicher Torque-off-Befehl an den Follower geschickt.
+**This command can move the arm.** The leader gets torque off, the follower gets
+bridge on and torque on, exactly as in the old normal teleoperation mode. The script
+reads follower and leader positions, applies the unchanged shoulder mirroring and
+gripper formula, and sends raw targets. The extra position read after each write is
+kept. Without `--camera-config` no cameras are opened. There are no calibration
+files, no model and no recording. The default rate is 30 Hz; you can pass something
+like `--fps=20 --duration=10`. Ctrl+C ends the run, sends the bridge exit command and
+closes both ports. As in `old`, disconnecting sends no extra torque-off to the
+follower.
 
-Für denselben Rohwertbetrieb **mit Kameras und Livebildern in Rerun**:
+The same raw mode **with cameras and live images in Rerun**:
 
 ```powershell
 uv run --locked python scripts/teleoperate_raw.py --follower-port=COM13 --leader-port=COM14 --camera-config=examples/nexarm/teleoperate.yaml
 ```
 
-Das Skript übernimmt den Kamera-Lesepfad aus dem Herstellerfork und verwendet
-die aktuellen LeRobot-Kameras. Es liest ausschließlich `robot.cameras` aus der
-[vorhandenen YAML](examples/nexarm/teleoperate.yaml): `scene` auf Index 1 und
-`wrist` auf Index 2, jeweils 640×480, 30 fps, MJPG. Indizes und Namen dort an den
-Aufbau anpassen; Kameras mit `uv run lerobot-find-cameras opencv` bestimmen.
-Die COM-Ports kommen weiterhin aus den beiden CLI-Argumenten. Kalibrierungsfelder,
-`fps` und `display_data` der YAML werden für diesen Aufruf nicht übernommen.
+The script takes its camera read path from the vendor fork and uses the current
+LeRobot cameras. It reads only `robot.cameras` from the
+[existing YAML](examples/nexarm/teleoperate.yaml): `scene` on index 1 and `wrist` on
+index 2, each 640×480, 30 fps, MJPG. Adjust indices and names there to match your
+setup and find the cameras with `uv run lerobot-find-cameras opencv`. The COM ports
+still come from the two CLI arguments. Calibration fields, `fps` and `display_data`
+in the YAML are ignored for this call.
 
-Mit `--camera-config` öffnet sich standardmäßig der Rerun-Viewer mit Bildern
-und Gelenk-Rohwerten in Encoder-Ticks. Die nötige Rerun-Abhängigkeit ist bereits
-in `core_scripts` enthalten. Die Livebilder werden zur Entlastung der Anzeige
-als JPEG (Qualität 80) mit Zeitstempel übertragen; das verändert die Kamera-
-Einstellungen und die Motorwerte nicht. `--no-display-data` liest dieselben Kameras ohne
-Viewer; `--display-data` zeigt auch ohne Kamera-Konfiguration die Rohpositionen.
-Kamera-Warmup erfolgt vor dem Öffnen der Serial-Ports. Bei veralteten Bildern
-bleibt der Windows-Fallback auf ein frisches Bild erhalten. Strg+C oder ein
-Kamera-/Serial-Fehler schließt Ports, Kameras und Viewer. Auch dieser Aufruf
-kann den Arm bewegen und benötigt keine abgeschlossene Kalibrierung.
+With `--camera-config` the Rerun viewer opens by default and shows the images plus
+raw joint values in encoder ticks. Rerun is already part of `core_scripts`. To keep
+the viewer responsive, live images are sent as timestamped JPEG (quality 80); this
+does not change camera settings or motor values. `--no-display-data` reads the same
+cameras without a viewer, and `--display-data` shows raw positions even without a
+camera config. Cameras warm up before the serial ports open. The Windows fallback to
+a fresh frame on stale images is kept. Ctrl+C or a camera or serial error closes
+ports, cameras and viewer. This call can also move the arm and does not need a
+finished calibration.
 
-Die **tatsächlich erreichte Teleoperationsrate** mit `--show-fps` anzeigen:
+Show the **teleoperation rate you actually get** with `--show-fps`:
 
 ```powershell
 uv run --locked python scripts/teleoperate_raw.py --follower-port=COM13 --leader-port=COM14 --camera-config=examples/nexarm/teleoperate.yaml --show-fps
 ```
 
-Einmal pro Sekunde erscheint `Measured FPS` mit gemessenen Durchläufen pro
-Sekunde. `loop` ist die mittlere Zeit einschließlich der FPS-Begrenzung,
-`work` die Arbeitszeit ohne diese Wartepause; `target` ist der mit `--fps`
-eingestellte Sollwert. Beim Beenden erscheint zusätzlich `Overall FPS`.
-Die Messung umfasst Serial, Kameraabfrage und Rerun. Sie misst die komplette
-Teleoperationsschleife, nicht die unabhängige Bildrate des Kamerasensors.
-Messung und Begrenzung verwenden `perf_counter()`: Unter Python 3.12 auf
-Windows ist `monotonic()` für die Messung einzelner 30-Hz-Durchläufe zu grob.
-Für einen Vergleich kann die Anzeige mit `--no-display-data` ausgeschaltet
-oder die Kamera-Konfiguration ganz weggelassen werden.
+Once per second it prints `Measured FPS` with loop iterations per second. `loop` is
+the mean time including the FPS limiter, `work` the time without that wait, and
+`target` the value set with `--fps`. On exit it also prints `Overall FPS`. The
+measurement covers serial, camera reads and Rerun: it times the whole teleoperation
+loop, not the camera sensor's own frame rate. Timing and rate limiting use
+`perf_counter()`, because on Windows with Python 3.12 `monotonic()` is too coarse
+for single 30 Hz iterations. For a comparison, turn the viewer off with
+`--no-display-data` or drop the camera config entirely.
 
-Olds angebliche Kalibrierung schrieb nur pauschal `0..4095`, Offset `2048` und
-`drive_mode=0` für alle Achsen. Für reine Rohwert-Teleoperation ist diese Datei
-nicht nötig. Das Skript legt deshalb keine Platzhalter an und verändert keine
-vorhandene Kalibrierung. Vor dem ersten Positionsziel müssen beide Arme auf
-Positionsabfragen antworten; ein Timeout wird mit Rolle und Port ausgegeben.
-Ob die Torque-on-Startfolge den bisher beobachteten Positions-Timeout behebt, ist
-noch am Arm zu prüfen.
+The so-called calibration in `old` only wrote a blanket `0..4095`, offset `2048` and
+`drive_mode=0` for every axis. Raw teleoperation doesn't need that file, so the
+script creates no placeholder and never changes an existing calibration. Both arms
+must answer position reads before the first target is sent; a timeout is reported
+with role and port. Whether the torque-on start sequence fixes the position timeout
+seen so far still has to be checked at the arm.
 
-Für den F3A-SO-101-Checkpoint braucht der normale Plugin-Betrieb dagegen
-Gelenkwinkel und Greiferprozente in der passenden Referenz. Dafür sind die
-gemessenen Nullpunkte, Bereiche und Vorzeichen notwendig. Die folgenden
-Standard-CLI-Beispiele gelten für diesen normierten Betrieb.
+The F3A SO-101 checkpoint is a different story: normal plugin operation needs joint
+angles and gripper percentages in the matching reference frame, which requires the
+measured zero points, ranges and signs. The standard CLI examples below are for this
+normalized mode.
 
-## Kalibrieren: erst Follower, dann Leader
+## Calibration: follower first, then leader
 
-**Die folgenden Kommandos öffnen echte Geräte. Sie sind für die menschliche
-Hardwareabnahme bestimmt.** Den Arm beim Abschalten des Drehmoments mechanisch
-stützen. Die Kalibrierung bleibt durchgehend torque off.
+**The following commands open real devices. They are meant for the human hardware
+acceptance test.** Support the arm mechanically when torque is turned off.
+Calibration stays torque off the whole time.
 
 ```powershell
 uv run lerobot-calibrate --robot.type=nexarm_follower --robot.port=COM13 --robot.id=follower --robot.calibration_dir=calibration/follower
 uv run lerobot-calibrate --teleop.type=nexarm_leader --teleop.port=COM14 --teleop.id=leader --teleop.calibration_dir=calibration/leader --teleop.follower_calibration_path=calibration/follower/follower.json
 ```
 
-Die interaktive Routine:
+Run each shell command on its own at the `PS ...>` prompt. While calibration waits
+for ENTER, don't paste further `uv run ...` commands: it is an input dialog of the
+program. Ctrl+C aborts without saving a new calibration. In normalized plugin mode,
+start teleoperation only after both calibrations have finished.
 
-Jeden Shell-Befehl einzeln am `PS ...>`-Prompt starten. Während die Kalibrierung
-auf ENTER wartet, keine weiteren `uv run ...`-Befehle einfügen: Das ist ein
-Programmeingabedialog. Strg+C bricht ab; dabei wird keine neue Kalibrierung gespeichert.
-Im normierten Plugin-Betrieb erst nach erfolgreichem Abschluss beider
-Kalibrierungen Teleoperation starten.
+The interactive routine:
 
-1. Arm in die SO-101-Mittel-/Referenzpose bringen und ENTER drücken. Die sechs
-   Rohpositionen werden als hostseitige Nullpunkte `homing_offset` gespeichert.
-   Die Pose ist am realen Arm abzugleichen; es werden keine Servo-Offsets geschrieben.
-2. Nacheinander jedes Gelenk langsam durch seinen benutzbaren Bereich bewegen.
-   ENTER startet bzw. beendet die Aufnahme pro Gelenk. Alle sechs Achsen werden
-   während der Aufnahme überwacht, kein Gelenk wird automatisch gefahren.
-   Die Anzeige `raw`, `min`, `max` zeigt die gemessenen Werte des aktuellen Gelenks.
-   Ändert sich dessen Wert nicht, bricht die Routine direkt nach diesem Gelenk ab.
-   Bei blockiertem Gelenk keine Kraft anwenden; Portzuordnung und Torque-Freigabe klären.
-3. Ein Sprung um mehr als 2048 Ticks zwischen Abtastungen wird als möglicher
-   Encoderübergang `4095↔0` behandelt: Abbruch mit Fehlermeldung statt Wrap-Korrektur.
-   Auch zu schnelle Bewegungen können diesen konservativen Abbruch auslösen.
-   Die Fehlermeldung nennt Gelenk, vorherigen/aktuellen Rohwert, Differenz und
-   beide vollständigen Messvektoren. Alle Gelenke werden überwacht; ein
-   Greifer-Ausreißer kann deshalb auch während der Basisaufnahme abbrechen.
-   Die Meldung allein beweist keinen echten Encoderübergang.
-4. Gespeicherte Datei prüfen und Richtungen manuell setzen. Torque bleibt aus;
-   vor Steuerung müssen beide Geräte getrennt und neu verbunden werden.
+1. Put the arm in the SO-101 middle/reference pose and press ENTER. The six raw
+   positions are stored as host-side zero points `homing_offset`. Match the pose on
+   the real arm; no servo offsets are written.
+2. Move each joint slowly through its usable range, one after another. ENTER starts
+   and stops the recording for each joint. All six axes are monitored while
+   recording and no joint is driven automatically. The `raw`, `min`, `max` display
+   shows the measured values of the current joint. If its value doesn't change, the
+   routine aborts right after that joint. Don't force a blocked joint; check the
+   port assignment and torque release instead.
+3. A jump of more than 2048 ticks between samples is treated as a possible
+   `4095↔0` encoder wrap and aborts with an error instead of correcting the wrap.
+   Moving too fast can also trigger this conservative abort. The error names the
+   joint, previous and current raw value, the difference and both full measurement
+   vectors. Since all joints are monitored, a gripper outlier can also abort during
+   the base recording. The message alone does not prove a real encoder wrap.
+4. Check the saved file and set the directions by hand. Torque stays off; disconnect
+   and reconnect both devices before controlling them.
 
-Die Beispiele verwenden `calibration/follower/follower.json` und
-`calibration/leader/leader.json` relativ zum Arbeitsverzeichnis. Ohne
-`calibration_dir` gelten die Standardpfade von LeRobot:
-`HF_LEROBOT_CALIBRATION/robots/nexarm_follower/<id>.json` bzw.
+The examples use `calibration/follower/follower.json` and
+`calibration/leader/leader.json` relative to the working directory. Without
+`calibration_dir`, LeRobot's default paths apply:
+`HF_LEROBOT_CALIBRATION/robots/nexarm_follower/<id>.json` and
 `HF_LEROBOT_CALIBRATION/teleoperators/nexarm_leader/<id>.json`.
-Standardbasis ist `HF_HOME/lerobot/calibration`; Umgebungs-Overrides werden beachtet.
+The default base is `HF_HOME/lerobot/calibration`; environment overrides are honored.
 
-Jeder der sechs Einträge enthält `id`, `drive_mode`, `homing_offset`, `range_min`
-und `range_max`. **`drive_mode: 0` bedeutet Vorzeichen +1, `1` bedeutet −1.**
-Für den Greifer kehrt `1` die Prozentskala mit `100-v` um. Welche Seite offen ist,
-messen Menschen am Arm; es gibt dafür keine angenommene Voreinstellung.
-Der Follower-Greiferbereich muss innerhalb `[1195, 2833]` liegen.
+Each of the six entries holds `id`, `drive_mode`, `homing_offset`, `range_min` and
+`range_max`. **`drive_mode: 0` means sign +1, `1` means −1.** For the gripper, `1`
+flips the percentage scale to `100-v`. Which side is open is measured by a human at
+the arm; there is no assumed default. The follower gripper range must lie within
+`[1195, 2833]`.
 
-Der Leader referenziert mit **`follower_calibration_path` dieselbe Datei wie der
-Follower**. Seine Rohwerte durchlaufen zuerst die unveränderte Schulterspiegelung
-`4096-pos` und die Greiferformel `2833+(pos-2048)*4`. Erst danach erfolgen
-Begrenzung und Normierung mit der Follower-Kalibrierung. Die Richtungen der
-Leader-eigenen Messdatei werden nicht zusätzlich auf Teleop-Aktionen angewendet.
-Bei Richtungsänderungen die Follower-Datei bearbeiten und **beide Geräte neu starten**.
+The leader points to **the same file as the follower via
+`follower_calibration_path`**. Its raw values first go through the unchanged
+shoulder mirroring `4096-pos` and the gripper formula `2833+(pos-2048)*4`. Clamping
+and normalization with the follower calibration come after that. The directions in
+the leader's own measurement file are not applied to teleop actions on top. To change
+a direction, edit the follower file and **restart both devices**.
 
-Unvollständige/ungültige Kalibrierungen und die alte pauschale Signatur
-(alle Achsen `0..4095`, Offset `2048`, `drive_mode=0`) werden verworfen.
-Ohne gültige Kalibrierung werden keine Aktionen gesendet. Auch nach einer
-automatischen Erstkalibrierung ist ein Reconnect nötig. Bei Abbruch wird Torque
-abgeschaltet, die Follower-Bridge verlassen und die bisherige Datei beibehalten.
+Incomplete or invalid calibrations and the old blanket signature (all axes
+`0..4095`, offset `2048`, `drive_mode=0`) are rejected. Without a valid calibration
+no actions are sent. A reconnect is needed even after an automatic first
+calibration. On abort, torque is turned off, the follower leaves the bridge and the
+previous file is kept.
 
-## Einheiten und F3A-Vertrag
+## Units and the F3A contract
 
-Default ist **Grad für die fünf Armgelenke, `[0,100]` für den Greifer**.
-Die [SO-101-Modellkarte](https://huggingface.co/black-forest-labs/flux-3-action-so101#calibration-and-normalization)
-bestätigt diese Einheiten. Geprüfte Checkpoint-Revision:
+The default is **degrees for the five arm joints and `[0,100]` for the gripper**.
+The [SO-101 model card](https://huggingface.co/black-forest-labs/flux-3-action-so101#calibration-and-normalization)
+confirms these units. Checked checkpoint revision:
 `e2584b2698e3b88368854976e354af87ec9893c6`.
-Die sieben Config-/Normalizer-Dateien wurden ohne Modellgewichte heruntergeladen;
-[Prüfbericht mit Hashes und Quantilen](reference/contract_report.json).
+The seven config and normalizer files were downloaded without model weights; see the
+[check report with hashes and quantiles](reference/contract_report.json).
 
-Die Gradumrechnung ist `sign*(raw-homing_offset)*360/4095`. Der gemessene
-Referenznullpunkt, Software-Vorzeichen, `round()` auf dem Rückweg und Begrenzung
-auf die kalibrierten Rohgrenzen sind bewusste NexArm-Erweiterungen gegenüber dem
-gepinnten SO-Treiber. Diese Einheiten alleine garantieren keine geometrische
-Übertragbarkeit eines SO-101-Checkpoints auf NexArm.
+Degrees are computed as `sign*(raw-homing_offset)*360/4095`. The measured reference
+zero, software signs, `round()` on the way back and clamping to the calibrated raw
+limits are deliberate NexArm extensions over the pinned SO driver. These units alone
+do not make an SO-101 checkpoint geometrically transferable to the NexArm.
 
-`use_degrees: false` unterstützt alternativ `[-100,100]` für die Armachsen,
-mit Mittelpunkt des gemessenen Bereichs. Für den geprüften Checkpoint **true lassen**;
-Leader und Follower müssen denselben Modus verwenden. Die F3A-Prozessoren übernehmen
-ihre eigene Modellnormalisierung und Delta-Integration. Sie dürfen keine
-unveränderten NexArm-Encoderwerte als Eingabe erhalten. Das Plugin gibt bereits
-Hardwarewerte in Grad/Prozent an LeRobot und an aufgezeichnete Datasets weiter.
+`use_degrees: false` offers `[-100,100]` for the arm axes instead, centered on the
+measured range. For the checked checkpoint, **leave it true**; leader and follower
+must use the same mode. The F3A processors do their own model normalization and delta
+integration and must never get raw NexArm encoder values as input. The plugin already
+passes hardware values to LeRobot and recorded datasets in degrees and percent.
 
-## Teleoperation und Recording
+## Teleoperation and recording
 
-Zuerst Ports/Indizes anpassen, beide Kalibrierungen durchführen und Richtungen
-am Arm prüfen. Die Beispiele verwenden denselben Kalibrierungspfad wie oben.
+First adjust ports and indices, run both calibrations and check the directions at
+the arm. The examples use the same calibration paths as above.
 
-Für den ersten Test ohne Kameras gibt es eine eigene Konfiguration. Mit den
-aktuell vom Nutzer zugeordneten Ports Follower COM13 / Leader COM14:
+For a first test without cameras there is a separate config. With the ports last
+assigned on our setup, follower COM13 and leader COM14:
 
 ```powershell
 uv run lerobot-teleoperate --config_path=examples/nexarm/teleoperate_no_cameras.yaml --robot.port=COM13 --teleop.port=COM14
 ```
 
-Ein CLI-Override mit `--robot.cameras="{}"` leert die bereits aus der YAML
-gelesenen Kameraeinträge am gepinnten Parser nicht zuverlässig. Dafür die
-separate Konfiguration verwenden; COM-Zuordnung bei anderer Hardware neu prüfen.
+A CLI override with `--robot.cameras="{}"` does not reliably clear camera entries
+already read from the YAML with the pinned parser. Use the separate config instead,
+and check the COM assignment again on other hardware.
 
 ```powershell
 uv run lerobot-teleoperate --config_path=examples/nexarm/teleoperate.yaml
 uv run lerobot-record --config_path=examples/nexarm/record.yaml
 ```
 
-Das Recording-Beispiel zeichnet zunächst zehn Episoden lokal auf. Dataset-Name,
-Aufgabe und Zeitparameter anpassen; anschließend Episoden im Dataset-Visualizer prüfen.
-`send_action()` gibt die normierten, gerundeten und begrenzten **gesendeten Ziele**
-zurück, die LeRobot als Aktionen speichert. Messwerte bleiben Beobachtungen.
-`readback_after_write: true` erhält den zusätzlichen CMD-96-Read nach CMD 97.
-Erst nach menschlicher Timing-Prüfung optional auf `false` setzen.
+The recording example records ten episodes locally. Adjust dataset name, task and
+timing, then check the episodes in the dataset visualizer.
+`send_action()` returns the normalized, rounded and clamped **targets that were
+sent**, and LeRobot stores those as actions. Measured values stay observations.
+`readback_after_write: true` keeps the extra CMD 96 read after CMD 97. Set it to
+`false` only after a human has checked the timing.
 
-Das Inferenzbeispiel benötigt einen zur eigenen Einrichtung passenden Checkpoint:
+The inference example needs a checkpoint that fits your own setup:
 
 ```powershell
 uv run lerobot-rollout --config_path=examples/nexarm/inference.yaml --policy.path=YOUR_ADAPTED_CHECKPOINT
 ```
 
-Es setzt `return_to_initial_position: false`; das Plugin meldet keine Hold-Fähigkeit.
-F3A-Anpassung und Policy-Server sind nicht Bestandteil dieses Pakets.
+It sets `return_to_initial_position: false` because the plugin does not report a
+hold capability. F3A adaptation and the policy server are not part of this package.
 
 ## Troubleshooting
 
-- **Follower bewegt sich nicht:** Port/Rolle prüfen. Der Treiber sendet beim
-  Connect CMD 68 mit `1`, beim Disconnect mit `0`; die Firmware muss den
-  LeRobot-Bridge-Modus unterstützen. Ohne gültige Kalibrierung oder nach einer
-  Kalibrierung vor dem Reconnect sind Aktionen absichtlich gesperrt.
-- **Drehmoment beim Trennen:** Herstellerdefault
-  `disable_torque_on_disconnect: false` bleibt erhalten. Die Disconnect-Sequenz
-  sendet damit im normalen Betrieb kein Torque-off; das tatsächliche Verhalten
-  der Firmware nach Verlassen der Bridge müssen Menschen prüfen. Kalibrierung,
-  Abbruch und fehlgeschlagenes Connect schalten Torque unabhängig davon aus.
-- **Leader-Timeout / Checksum:** Der bekannte Firmwarefehler verlangt Akzeptanz
-  sowohl der vollständigen als auch der kurzen Prüfsumme. Diese Toleranz bleibt
-  unverändert. Debugtext wird übersprungen; Positionslesen versucht dreimal.
-- **Follower antwortet beim Kalibrieren nicht:** Bei bestätigtem Follower-Port
-  und eingeschalteter externer Versorgung kann ein Mensch den Transport ausgeben:
+- **Follower does not move:** check port and role. The driver sends CMD 68 with `1`
+  on connect and with `0` on disconnect; the firmware must support the LeRobot bridge
+  mode. Without a valid calibration, or after calibrating without reconnecting,
+  actions are blocked on purpose.
+- **Torque on disconnect:** the vendor default `disable_torque_on_disconnect: false`
+  is kept, so the disconnect sequence sends no torque-off in normal operation. What
+  the firmware actually does after leaving the bridge has to be checked by a human.
+  Calibration, aborts and failed connects turn torque off regardless.
+- **Leader timeout / checksum:** the known firmware bug requires accepting both the
+  full and the short checksum. This tolerance stays as it is. Debug text is skipped;
+  position reads are tried three times.
+- **Follower doesn't answer during calibration:** with the follower port confirmed
+  and external power on, a human can dump the transport:
   `uv run --locked python scripts/diagnose_nexarm.py --port=COM13`.
-  Arm vorher abstützen. Der Aufruf verwendet denselben Bridge-/Torque-off-Pfad,
-  sendet keine Positionsziele und benötigt keine Kalibrierung. Er zeigt TX sowie
-  empfangene RX-Bytes und sendet beim Beenden den Bridge-Ausgangsbefehl. Ein Timeout ohne RX
-  und empfangene, aber nicht parsebare Frames sind unterschiedliche Befunde.
-  Für einen ausdrücklichen Vergleichstest bei vermutetem Neustart durch die
-  Portöffnung: `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --startup-wait=2`.
-  Nur dieser Diagnoseaufruf wartet zusätzlich vor dem ersten Bridge-Befehl;
-  das normale Treiberverhalten wird dadurch nicht geändert, RTS/DTR werden
-  nicht umgeschaltet. Das ist eine unbestätigte Diagnosehypothese, kein Firmware-Fix.
-  Mit zusätzlichem `--probe-before-torque-off` wird ausdrücklich einmal vor dem
-  Torque-off-Befehl gelesen, um den Einfluss dieses Befehls zu untersuchen.
-  Der anfängliche Hardware-Torque-Zustand ist dabei unbekannt; der Test sendet
-  weiterhin weder Torque-on noch Positionsziele. Diese Option ist kein
-  Kalibrierungsmodus und verändert den Produktionstreiber nicht.
-  `--inactive-control-lines` ist ein weiterer ausdrücklicher Diagnosevergleich:
-  DTR und RTS werden vor dem Öffnen auf False gesetzt, um einen möglichen
-  RTS-/DTR-bedingten Reset zu untersuchen. Beispiel:
+  Support the arm first. The call uses the same bridge and torque-off path, sends no
+  position targets and needs no calibration. It prints TX and received RX bytes and
+  sends the bridge exit command when it ends. A timeout without RX and received but
+  unparseable frames are different findings.
+  To test the suspicion that opening the port restarts the board:
+  `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --startup-wait=2`.
+  Only this diagnostic call waits before the first bridge command; normal driver
+  behavior is unchanged and RTS/DTR are not toggled. This is an unconfirmed
+  hypothesis, not a firmware fix.
+  Adding `--probe-before-torque-off` reads once before the torque-off command to see
+  whether that command matters. The initial hardware torque state is unknown here;
+  the test still sends neither torque-on nor position targets. This option is not a
+  calibration mode and does not change the production driver.
+  `--inactive-control-lines` is another explicit diagnostic comparison: DTR and RTS
+  are set to False before opening, to look for an RTS/DTR-triggered reset. Example:
   `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --startup-wait=2 --inactive-control-lines`.
-  Default bleibt die ursprüngliche Portöffnung. Die Wirksamkeit dieser Option
-  auf der konkreten NexArm-Platine ist noch nicht nachgewiesen; sie ist kein
-  Firmware-Update und keine Änderung des installierten Robotertreibers.
-  Bleibt der Follower stumm, kann die USB-Verbindung unabhängig von der Servo-Bridge
-  geprüft werden. Follower abstützen, ausschalten und USB abziehen; dann wieder
-  einschalten, USB anschließen und den Start abwarten. Im normalen Firmwaremodus:
+  The default keeps the original port opening. Whether this option has any effect on
+  the actual NexArm board is not proven yet; it is neither a firmware update nor a
+  change to the installed robot driver.
+  If the follower stays silent, the USB link can be checked independently of the
+  servo bridge. Support the follower, switch it off and unplug USB; then switch it
+  on, plug USB back in and wait for it to boot. In normal firmware mode:
   `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --controller-probe --startup-wait=5 --inactive-control-lines`.
-  Dieser Modus sendet ausschließlich die Herstellerabfrage CMD 1 für die
-  Firmwareversion, keine Bridge-, Torque- oder Positionsbefehle. Eine Version
-  bestätigt die Controllerkommunikation; ein Timeout identifiziert die installierte
-  Firmware nicht. In einer bereits aktiven Bridge ist diese Abfrage nicht verlässlich.
-  Der Aufruf ist ein Hardwaretest und wird nicht vom Agenten ausgeführt.
-- **0-/4095-Ausreißer trotz erfolgreicher Antwort:** Ein menschlicher Test hat
-  ein CMD-96-Paket mit gültiger Prüfsumme, aber Werten wie -1 und 21197 gezeigt.
-  Der alte Treiber begrenzt solche Werte und kann dadurch ungültige Messungen
-  verdecken. Plugin, Rohwertskript und Diagnose verwenden deshalb
-  `ValidatedNexArmMotorsBus`: Positionsantworten müssen CMD 96, genau zwölf Bytes
-  und sechs Werte in 0..4095 enthalten. Ungültige Antworten erscheinen mit
-  Warnung und werden innerhalb der vorhandenen drei Versuche erneut angefragt.
-  Bleiben alle Versuche erfolglos, bricht das Lesen ab. Die Diagnose zeigt die
-  Zahl verworfener Positionsantworten. Es werden keine letzten Werte als Ersatz
-  verwendet. Echte Werte 0/4095 bleiben erlaubt; Wrap-Erkennung und die separate
-  Greifer-Kalibriergrenze bleiben bestehen. Die originale `bus.py` bleibt unverändert.
-- **Port busy:** Hiwonder-Tool, Arduino-Monitor und andere LeRobot-Prozesse schließen.
-- **Kamerabilder veraltet:** Der Windows-Fallback wartet per `async_read` auf ein
-  neues Bild. Andere Kameraprogramme schließen und Indizes/`fourcc` prüfen.
-- **Rerun-Speicherlimit / Transportfehler:** Der Viewer hält eine begrenzte
-  Historie; das Verwerfen alter Daten am Speicherlimit ist vorgesehen. Das
-  Rohwertskript überträgt Livebilder komprimiert und zeitabhängig. Ein gRPC-
-  Transportfehler bedeutet einen Abbruch der Viewer-Verbindung; die genaue
-  Ursache ergibt sich daraus nicht. Alten Lauf mit Strg+C beenden, altes
-  Rerun-Fenster schließen und neu starten. Mit `--no-display-data` lässt sich
-  die Teleoperationsrate bei weiterhin aktiven Kameras ohne Viewer vergleichen.
-- **WSL:** Serielle USB-Geräte erst mit usbipd an WSL anbinden. USB-Kameras unter
-  WSL sind unzuverlässig; die Beispiele zielen auf natives Windows mit COM-Ports.
-- **Plugin fehlt:** Installation in derselben Umgebung wie die CLI prüfen.
-  `Name: lerobot_robot_nexarm` in den Distributionsmetadaten ist am Pin erforderlich;
-  allein ein beliebig benanntes Modul auf `PYTHONPATH` genügt nicht.
+  This mode sends only the vendor's CMD 1 firmware version query and no bridge,
+  torque or position commands. A version confirms controller communication; a
+  timeout does not identify the installed firmware. Inside an active bridge this
+  query is unreliable. It is a hardware test and is not run by the agent.
+- **0/4095 outliers despite a successful reply:** a human test showed a CMD 96
+  packet with a valid checksum but values like -1 and 21197. The old driver clamps
+  such values and can hide invalid readings that way. The plugin, the raw script and
+  the diagnostic therefore use `ValidatedNexArmMotorsBus`: position replies must
+  carry CMD 96, exactly twelve bytes and six values in 0..4095. Invalid replies are
+  logged with a warning and requested again within the existing three attempts. If
+  all attempts fail, the read aborts. The diagnostic shows how many position replies
+  were discarded. Last known values are never used as a substitute. Real 0/4095
+  values stay allowed, and wrap detection and the separate gripper calibration limit
+  remain. The original `bus.py` is unchanged.
+- **Port busy:** close Hiwonder's tool, the Arduino monitor and other LeRobot
+  processes.
+- **Stale camera frames:** the Windows fallback waits for a new frame via
+  `async_read`. Close other camera programs and check indices and `fourcc`.
+- **Rerun memory limit / transport errors:** the viewer keeps a limited history, and
+  dropping old data at the memory limit is expected. The raw script sends live images
+  compressed and timestamped. A gRPC transport error means the viewer connection was
+  lost; it doesn't tell you why. Stop the old run with Ctrl+C, close the old Rerun
+  window and start again. `--no-display-data` lets you compare the teleoperation rate
+  with cameras still active but no viewer.
+- **WSL:** attach serial USB devices to WSL with usbipd first. USB cameras under WSL
+  are unreliable; the examples target native Windows with COM ports.
+- **Plugin missing:** make sure the package is installed in the same environment as
+  the CLI. `Name: lerobot_robot_nexarm` in the distribution metadata is required at
+  the pin; an arbitrarily named module on `PYTHONPATH` is not enough.
 
-## Tests und Pin-Bump
+## Tests and bumping the pin
 
 ```powershell
 uv run pytest
@@ -335,21 +320,22 @@ uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 ```
 
-Die Tests verbieten echte `serial.Serial`-Aufrufe und ersetzen den Transport
-durch Byte-Stream-Mocks. Discovery läuft zusätzlich in einem frischen Prozess;
-Beispiele werden gegen die tatsächlichen CLI-Dataclasses geprüft.
+The tests forbid real `serial.Serial` calls and replace the transport with byte
+stream mocks. Discovery also runs in a fresh process, and the examples are checked
+against the actual CLI dataclasses.
 
-Beim Bump den neuen Upstream-Commit gezielt auswählen und **beide** Git-Referenzen
-in `pyproject.toml` gemeinsam ändern. Discovery, Basisklassen, Kalibrierungsformat,
-Motor-Einheiten, Kamera-/Prozessor-APIs und Beispielschemata erneut vergleichen.
-`uv lock`, Installation und Tests neu durchführen; Checkpointrevision und Statistiken
-separat prüfen. Entscheidungen in `PORTING_NOTES.md` ergänzen. Erst danach folgt
-erneut die menschliche Abnahme: torque-off-Positionsvergleich mit Hiwonder-Tool,
-Kalibrierung/Vorzeichen, Teleoperation, zehn Episoden und Dataset-Visualizer.
+To bump, pick the new upstream commit deliberately and change **both** git references
+in `pyproject.toml` together. Compare discovery, base classes, calibration format,
+motor units, camera and processor APIs and example schemas again. Rerun `uv lock`,
+installation and tests; check the checkpoint revision and statistics separately. Add
+the decisions to `PORTING_NOTES.md`. Only then repeat the human acceptance test:
+torque-off position comparison with Hiwonder's tool, calibration and signs,
+teleoperation, ten episodes and the dataset visualizer.
 
-## Cloud-Inferenz (FLUX 3 Action auf vast.ai)
+## Cloud inference (FLUX 3 Action on vast.ai)
 
-`uv run cloud/deploy.py up` mietet die günstigste RTX 5090, installiert LeRobot mit
-FLUX 3 Action nach der BFL-Anleitung, lädt das SO-101-Modell und öffnet die API unter
-`http://127.0.0.1:8000`. `uv run cloud/deploy.py down` stoppt die Instanz wieder.
-Voraussetzungen, Ablauf und API stehen in [cloud/README.md](cloud/README.md).
+`uv run cloud/deploy.py up` rents the cheapest RTX 5090, installs LeRobot with
+FLUX 3 Action following BFL's instructions, downloads the SO-101 model and exposes
+the API at `http://127.0.0.1:8000`. `uv run cloud/deploy.py down` stops the instance
+again. Requirements, workflow and API are described in
+[cloud/README.md](cloud/README.md).
