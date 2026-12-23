@@ -1,223 +1,223 @@
-# Stand des Projekts
+# Project status
 
-Stand: 14.11.2026. Diese Datei beschreibt, was gebaut wurde, was dabei herauskam und was
-offen ist. Details zu einzelnen Entscheidungen stehen in `PORTING_NOTES.md`, die Bedienung
-der Cloud in `cloud/README.md`.
+Status: 2026-11-14. This file describes what was built, what came out of it and what is
+open. Details on individual decisions are in `PORTING_NOTES.md`, operating the cloud is
+covered in `cloud/README.md`.
 
-## Kurzfassung
+## Summary
 
-- Die Cloud-Strecke läuft mit dem echten Modell: Ein Befehl mietet eine RTX 5090, lädt
-  FLUX 3 Action und stellt die API bereit. Der Client hat dagegen mit einem simulierten Arm
-  Pläne geholt und mit 30 Hz ausgeführt.
-- Am echten Arm ist bisher nur die rohe Teleoperation gelaufen. Der Client war noch nie mit
-  dem Arm verbunden.
-- Der Engpass ist die Kalibrierung des Followers. Ohne sie startet der Client mit Arm nicht,
-  und die Einheiten für das Modell stimmen nicht.
+- The cloud path runs with the real model: one command rents an RTX 5090, loads
+  FLUX 3 Action and provides the API. The client, on the other hand, fetched plans with a
+  simulated arm and executed them at 30 Hz.
+- On the real arm, only raw teleoperation has run so far. The client has never been
+  connected to the arm.
+- The bottleneck is the calibration of the follower. Without it the client does not start
+  with the arm, and the units for the model are not right.
 
-## Was gebaut wurde
+## What was built
 
-| Teil | Ort | Aufgabe |
+| Part | Location | Task |
 | --- | --- | --- |
-| Plugin | `src/lerobot_robot_nexarm/` | Serielles Protokoll, Follower und Leader für LeRobot, Kalibrierung, Umrechnung Ticks ↔ Grad |
-| Rohe Teleoperation | `scripts/teleoperate_raw.py` | Leader führt Follower ohne Kalibrierung, mit Kameravorschau |
-| Bereitstellung | `cloud/deploy.py` | `up`, `status`, `down`: mieten, einrichten, Tunnel öffnen, stoppen |
-| Einrichtung | `cloud/setup_remote.sh` | Installation auf der Instanz nach der BFL-Anleitung, Modell-Download, Serverstart |
-| Server | `cloud/server.py` | FastAPI mit `/health` und `/predict`, läuft auf der Instanz |
-| Client | `cloud/client.py` | Schleife auf dem Laptop: beobachten, Plan holen, prüfen, 32 Befehle senden |
+| Plugin | `src/lerobot_robot_nexarm/` | Serial protocol, follower and leader for LeRobot, calibration, conversion ticks ↔ degrees |
+| Raw teleoperation | `scripts/teleoperate_raw.py` | Leader drives follower without calibration, with camera preview |
+| Deployment | `cloud/deploy.py` | `up`, `status`, `down`: rent, set up, open tunnel, stop |
+| Setup | `cloud/setup_remote.sh` | Installation on the instance following the BFL guide, model download, server start |
+| Server | `cloud/server.py` | FastAPI with `/health` and `/predict`, runs on the instance |
+| Client | `cloud/client.py` | Loop on the laptop: observe, fetch plan, check, send 32 commands |
 
-LeRobot ist auf Commit `2f05d8f64d62a865c368a9fdf0ba3d8423e28035` gepinnt, auf dem Laptop
-und auf der Instanz.
+LeRobot is pinned to commit `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`, on the laptop
+and on the instance.
 
-## Wie die Cloud-Inferenz arbeitet
+## How cloud inference works
 
-1. `deploy.py up` sucht die günstigste verifizierte RTX 5090, mietet sie und erkennt sie
-   später am Label `nexarm-f3a` wieder.
-2. `setup_remote.sh` installiert LeRobot mit Torch 2.11 (cu128) und NATTEN und lädt
-   `flux-3-action-so101` und die nötigen Teile von `flux-3-action-base` an festen Revisionen.
-3. Der Server lauscht nur auf `127.0.0.1:8000` der Instanz. Der Laptop erreicht ihn über
-   einen SSH-Tunnel.
-4. Der Client schickt die letzten bis zu acht Takte (zwei JPEGs, Gelenkwerte, letzter
-   Befehl) und den Aufgabentext. Der Server antwortet mit 32 absoluten Befehlen.
-5. Der Client prüft den ersten Befehl gegen den gemessenen Zustand (15°, Greifer 30) und
-   sendet die 32 Befehle mit 30 Hz. Ohne `--execute` sendet er nichts.
+1. `deploy.py up` searches for the cheapest verified RTX 5090, rents it and recognizes it
+   later by the label `nexarm-f3a`.
+2. `setup_remote.sh` installs LeRobot with Torch 2.11 (cu128) and NATTEN and downloads
+   `flux-3-action-so101` and the required parts of `flux-3-action-base` at fixed revisions.
+3. The server listens only on `127.0.0.1:8000` of the instance. The laptop reaches it through
+   an SSH tunnel.
+4. The client sends up to the last eight steps (two JPEGs, joint values, last
+   command) and the task text. The server answers with 32 absolute commands.
+5. The client checks the first command against the measured state (15°, gripper 30) and
+   sends the 32 commands at 30 Hz. Without `--execute` it sends nothing.
 
-## Ergebnisse
+## Results
 
-### Erster echter Lauf auf vast.ai (14.11.2026)
+### First real run on vast.ai (2026-11-14)
 
-- Gemietet: RTX 5090 in Rumänien für 0,553 $/h.
-- Die Installation lief durch: Torch 2.11.0+cu128 erkennt die Karte, LeRobot 0.7.1, NATTEN
-  0.21.6. Der Modell-Download dauerte etwa dreieinhalb Minuten.
-- Die Konfiguration des Checkpoints passt zu Server und Client: Kameras
-  `observation.images.scene` und `observation.images.wrist`, `n_obs_steps` 8,
+- Rented: RTX 5090 in Romania for $0.553/h.
+- The installation went through: Torch 2.11.0+cu128 detects the card, LeRobot 0.7.1, NATTEN
+  0.21.6. The model download took about three and a half minutes.
+- The configuration of the checkpoint matches server and client: cameras
+  `observation.images.scene` and `observation.images.wrist`, `n_obs_steps` 8,
   `n_action_steps` 32, `chunk_size` 42, 30 fps.
-- Zwei Fehler in den Skripten traten auf und sind behoben (Commit `9b1fe20`):
-  - Ein abgebrochener Clone ließ einen halben `lerobot`-Ordner zurück, der nächste Lauf
-    scheiterte mit `reference is not a tree`. Das Skript holt jetzt nur den gepinnten
-    Commit und repariert einen solchen Ordner.
-  - vast.ai meldet eine gestoppte Instanz als `exited`. `up` hat das als Fehler gewertet;
-    jetzt startet es sie wieder. Diese Korrektur ist noch nicht gegen vast.ai geprüft.
+- Two bugs in the scripts occurred and are fixed (commit `9b1fe20`):
+  - An aborted clone left a half `lerobot` folder behind, and the next run
+    failed with `reference is not a tree`. The script now fetches only the pinned
+    commit and repairs such a folder.
+  - vast.ai reports a stopped instance as `exited`. `up` treated this as an error;
+    now it starts it again. This fix has not yet been tested against vast.ai.
 
-### Client gegen das echte Modell, mit simuliertem Arm
+### Client against the real model, with a simulated arm
 
-Lauf über 25 Sekunden mit `--fake-robot --execute`, 9 Pläne:
+Run over 25 seconds with `--fake-robot --execute`, 9 plans:
 
-| Messwert | Ergebnis |
+| Measurement | Result |
 | --- | --- |
-| Rechenzeit des Modells pro Plan | 1,04 s |
-| Übertragung und Tunnel | ca. 0,6 s |
-| Latenz am Laptop pro Plan | 1,66 s (erster Plan 2,80 s) |
-| Ausführungsrate der Befehle | 29,8 bis 29,9 Hz |
+| Model compute time per plan | 1.04 s |
+| Transfer and tunnel | approx. 0.6 s |
+| Latency at the laptop per plan | 1.66 s (first plan 2.80 s) |
+| Command execution rate | 29.8 to 29.9 Hz |
 
-- Der Arm würde 1,07 s fahren und dann 1,66 s stehen. Die Bewegung wäre also ruckweise.
-- Die geplanten Befehle selbst sagen nichts aus. Der simulierte Arm liefert graue Bilder
-  und Nullstellung, und das Modell fuhr damit `shoulder_lift` innerhalb eines Plans um gut
-  60°.
-- Die Sprungprüfung sieht nur den ersten Befehl eines Plans. Eine große Bewegung innerhalb
-  eines Plans fängt sie nicht ab.
+- The arm would move for 1.07 s and then stand still for 1.66 s. The motion would therefore be jerky.
+- The planned commands themselves say nothing. The simulated arm delivers gray images
+  and the zero position, and with that the model moved `shoulder_lift` by a good 60°
+  within one plan.
+- The jump check only sees the first command of a plan. It does not catch a large motion
+  within a plan.
 
-### Tests ohne Hardware
+### Tests without hardware
 
-- Mit FastAPI: 219 bestanden (`uv run --with fastapi --with httpx pytest`), Stand Commit
-  `d7e53aa`. In der reinen Plugin-Umgebung 216 bestanden, 3 übersprungen.
-- Der Client lief auch über echtes HTTP gegen den lokalen Mock-Server mit knapp 30 Hz.
+- With FastAPI: 219 passed (`uv run --with fastapi --with httpx pytest`), as of commit
+  `d7e53aa`. In the plain plugin environment 216 passed, 3 skipped.
+- The client also ran over real HTTP against the local mock server at just under 30 Hz.
 
-### Aufnahme des Kollegen (13.11.2026)
+### Recording by our colleague (2026-11-13)
 
-Ordner `C:\Users\mario\robot\lerobot-20261113T055149Z-1-001`, aufgenommen am Arm mit dem
-Hiwonder-Fork, nicht mit diesem Plugin.
+Folder `C:\Users\mario\robot\lerobot-20261113T055149Z-1-001`, recorded at the arm with the
+Hiwonder fork, not with this plugin.
 
-- Ein Dataset im Format v3.0: 1 Episode, 599 Frames, 20 s, Aufgabe „put the small box on
-  top of the big box", Kameras `scene` und `wrist` mit 640×480.
-- Die Gelenkwerte sind rohe Ticks und keine Grad. Für das Modell sind sie so nicht
-  verwendbar, lassen sich aber mit einer echten Kalibrierung nachträglich umrechnen.
-- Die beiden Kalibrierdateien sind Platzhalter des Forks (0 bis 4095, Nullpunkt 2048).
-- Rund 19 % der Kamerabilder sind Wiederholungen. Die Kameras liefern etwa 25 Bilder pro
-  Sekunde.
-- Leader-Arm und Bediener sind im Bild der Szenenkamera.
-- Der Follower erreicht den Leader nicht überall: `shoulder_lift` in Ruhelage 3290 statt
-  3445, Greifer offen 2776 statt 2833. Er folgt mit etwa 3 Takten Verzögerung.
-- Der Greifer geht in dieser Episode nicht unter 1238.
+- One dataset in format v3.0: 1 episode, 599 frames, 20 s, task "put the small box on
+  top of the big box", cameras `scene` and `wrist` at 640×480.
+- The joint values are raw ticks, not degrees. They are not usable for the model as they
+  are, but can be converted afterwards with a real calibration.
+- The two calibration files are placeholders from the fork (0 to 4095, zero point 2048).
+- About 19% of the camera images are repeats. The cameras deliver about 25 images per
+  second.
+- The leader arm and the operator are in the image of the scene camera.
+- The follower does not reach the leader everywhere: `shoulder_lift` at rest 3290 instead of
+  3445, gripper open 2776 instead of 2833. It follows with a delay of about 3 steps.
+- The gripper does not go below 1238 in this episode.
 
-### Weitere Aufnahmen (13.11.2026, nachmittags)
+### More recordings (2026-11-13, afternoon)
 
-Ordner `C:\Users\mario\robot\lerobot-20261114T070646Z-1-001`: vier Datasets mit zusammen
-29 Episoden derselben Aufgabe, davon ein Satz mit 20 Episoden (381 s).
+Folder `C:\Users\mario\robot\lerobot-20261114T070646Z-1-001`: four datasets with a total of
+29 episodes of the same task, including one set with 20 episodes (381 s).
 
-- Die Gelenkwerte sind jetzt Grad und Greifer 0 bis 100, exakt nach der Formel des Plugins.
-- Leader und Bediener sind nicht mehr im Bild.
-- Aufgenommen wurde mit diesem Plugin. Konfiguration und Kalibrierung liegen seit dem
-  14.11. unter `lerobot\env.Marius-…\env.Marius\nexarm-f3a\` im selben Ordner.
-- Die Kalibrierung des Followers ist gültig und passt exakt zu den Aufnahmen. Die
-  Nullpunkte liegen 7 bis 19 Ticks neben der Servomitte 2048, also praktisch in Hiwonders
-  Grundstellung. Alle `drive_mode` stehen auf 0, Vorzeichen wurden nicht angepasst.
-- Der Greifer ist auf 1195 bis 2833 abgebildet. Der `wrist_roll`-Bereich (1008 bis 3147)
-  enthält keinen Encodersprung.
-- Wertebereich der 29 Episoden (1. bis 99. Perzentil): `shoulder_lift` −48 bis 20°,
-  `elbow_flex` −47 bis 56°, Greifer 0 bis 97. Der Checkpoint wurde auf 85 bis 184°, 61 bis
-  179° und Greifer 0,5 bis 54 trainiert.
-- Episode 16 des 20er-Satzes enthält bei Frame 156/157 einen Lesefehler: Alle Gelenke
-  springen in einem Takt.
-- 22 bis 31 % der Kamerabilder sind Wiederholungen.
+- The joint values are now degrees and the gripper 0 to 100, exactly per the plugin's formula.
+- Leader and operator are no longer in the image.
+- Recorded with this plugin. Configuration and calibration have been in the same folder
+  under `lerobot\env.Marius-…\env.Marius\nexarm-f3a\` since 2026-11-14.
+- The follower calibration is valid and matches the recordings exactly. The
+  zero points lie 7 to 19 ticks off the servo center 2048, so practically in Hiwonder's
+  home position. All `drive_mode` are set to 0, signs were not adjusted.
+- The gripper is mapped to 1195 to 2833. The `wrist_roll` range (1008 to 3147)
+  contains no encoder wraparound.
+- Value range of the 29 episodes (1st to 99th percentile): `shoulder_lift` −48 to 20°,
+  `elbow_flex` −47 to 56°, gripper 0 to 97. The checkpoint was trained on 85 to 184°, 61 to
+  179° and gripper 0.5 to 54.
+- Episode 16 of the 20-episode set contains a read error at frame 156/157: all joints
+  jump within one step.
+- 22 to 31% of the camera images are repeats.
 
-### Simulierter Arm in MuJoCo (14.11.2026)
+### Simulated arm in MuJoCo (2026-11-14)
 
-`cloud/sim.py` ersetzt den Arm im Client durch ein MuJoCo-Modell (`--sim`). Das Modell
-stammt aus `github.com/khanhthanhdev/lerobot-nexarm` und liegt uneingecheckt in
+`cloud/sim.py` replaces the arm in the client with a MuJoCo model (`--sim`). The model
+comes from `github.com/khanhthanhdev/lerobot-nexarm` and lies uncommitted in
 `third_party/`.
 
-- Gegen den lokalen Mock-Server gelaufen: Der Client bekommt gerenderte Bilder, der Arm
-  hält seine Stellung, ein Video wird geschrieben. Etwa 18 Takte pro Sekunde in Echtzeit.
-- Gegen das echte Modell gelaufen: Der Arm fuhr nicht zu den Boxen, sondern hob
-  `shoulder_lift` Plan für Plan an, bis die Sprungprüfung in Plan 4 abbrach.
-- Ursache ist sehr wahrscheinlich die Nullstellung. Die Statistik im Checkpoint
-  (`dataset_statistics.json`) zeigt, in welchem Bereich das Modell trainiert wurde
-  (1. bis 99. Perzentil, in Grad):
+- Run against the local mock server: the client gets rendered images, the arm
+  holds its position, a video is written. About 18 steps per second in real time.
+- Run against the real model: the arm did not move to the boxes, but raised
+  `shoulder_lift` plan by plan until the jump check aborted in plan 4.
+- The cause is very likely the zero position. The statistics in the checkpoint
+  (`dataset_statistics.json`) show the range in which the model was trained
+  (1st to 99th percentile, in degrees):
 
-  | Gelenk | von | bis |
+  | Joint | from | to |
   | --- | --- | --- |
   | `shoulder_pan` | −92 | 54 |
   | `shoulder_lift` | 85 | 184 |
   | `elbow_flex` | 61 | 179 |
   | `wrist_flex` | −24 | 81 |
   | `wrist_roll` | −125 | 60 |
-  | `gripper` | 0,5 | 54 |
+  | `gripper` | 0.5 | 54 |
 
-  Die Simulation startete mit `shoulder_lift` −1° und `elbow_flex` 18°, also weit außerhalb.
-  Auch die Aufnahmen vom 13.11. liegen außerhalb (`shoulder_lift` −49 bis 28°).
-- Zweiter Versuch mit verschobener Nullstellung (`shoulder_lift` und `elbow_flex` 90° in
-  der CAD-Grundstellung, Greifer bis 54, Start mitten im Trainingsbereich): Der Arm
-  streckte sich in vier Plänen flach nach vorn auf den Tisch und fuhr nicht zu den Boxen.
-  Die Verschiebung ist geraten; welche Pose bei BFL welchem Winkel entspricht, ist
-  unbekannt. Weiteres Raten an Vorzeichen bringt wenig.
-- Nachspielen einer echten Episode (Episode 2 des 20er-Satzes) in der Simulation, Bild
-  neben Bild mit dem Video: Mit der unveränderten Zuordnung des Modells passen die Posen
-  nicht. Dreht man `elbow_flex` um, stimmen sie grob überein (Arm über der Box, Greifer
-  nach unten). `shoulder_pan` und `wrist_roll` bewegen sich in der Episode zu wenig, um
-  ihre Richtung zu prüfen. Die Simulation benutzt seitdem die Einheiten der Aufnahmen.
-- Aus denselben Bildern: Greifer 0 ist offen, bei etwa 28 hält er die kleine Box.
-- Die LeRobot-Doku sagt dazu, dass diese Werte zur Kalibrierung von BFLs eigenem Arm
-  gehören und keine allgemeine SO-101-Kalibrierung sind. Vorgesehen ist ein LoRA-Training
-  auf eigenen Daten mit durchgehend gleicher Kalibrierung.
-- Annahmen: 0° ist die CAD-Grundstellung, Greifer 100 ist offen.
-- Das fremde Repo nennt für den Follower-Greifer 1195 als offen und 2833 als geschlossen.
-  Stimmt das, braucht der echte Greifer `drive_mode` 1, damit 100 wie beim SO-101 offen
-  bedeutet. Das ist am Arm zu prüfen.
+  The simulation started with `shoulder_lift` −1° and `elbow_flex` 18°, so far outside.
+  The recordings from 2026-11-13 are also outside (`shoulder_lift` −49 to 28°).
+- Second attempt with a shifted zero position (`shoulder_lift` and `elbow_flex` 90° in
+  the CAD home position, gripper up to 54, start in the middle of the training range): the arm
+  stretched out flat forward onto the table within four plans and did not move to the boxes.
+  The shift is guessed; which pose corresponds to which angle at BFL is
+  unknown. Further guessing at signs brings little.
+- Replaying a real episode (episode 2 of the 20-episode set) in the simulation, side
+  by side with the video: with the model's unchanged mapping the poses do
+  not match. If `elbow_flex` is reversed, they roughly agree (arm above the box, gripper
+  pointing down). `shoulder_pan` and `wrist_roll` move too little in the episode to
+  check their direction. Since then the simulation uses the units of the recordings.
+- From the same images: gripper 0 is open, at about 28 it holds the small box.
+- The LeRobot docs say about this that these values belong to the calibration of BFL's own arm
+  and are not a general SO-101 calibration. The intended approach is LoRA training
+  on our own data with a consistently identical calibration.
+- Assumptions: 0° is the CAD home position, gripper 100 is open.
+- The other repo states 1195 as open and 2833 as closed for the follower gripper.
+  If that is right, the real gripper needs `drive_mode` 1 so that 100 means open as on the SO-101.
+  This needs to be checked at the arm.
 
-## Was am echten Arm gelaufen ist
+## What has run on the real arm
 
-- Rohe Teleoperation mit Follower an COM13 und Leader an COM14.
-- Aufnahme mit zwei Kameras, allerdings mit dem Hiwonder-Fork.
+- Raw teleoperation with the follower on COM13 and the leader on COM14.
+- Recording with two cameras, but with the Hiwonder fork.
 
-Nicht gelaufen: Kalibrierung mit dem Plugin, `lerobot-teleoperate` und `lerobot-record` mit
-dem Plugin, der Cloud-Client in Dry-run oder mit `--execute`.
+Not run: calibration with the plugin, `lerobot-teleoperate` and `lerobot-record` with
+the plugin, the cloud client in dry-run or with `--execute`.
 
-## Offene Punkte
+## Open points
 
-- **Kalibrierung des Followers.** Der Greifer misst 1191/1192, erlaubt ist ab 1195.
-  `wrist_roll` springt über die Encodergrenze. Nullpunkte und Vorzeichen pro Gelenk muss
-  jemand am Arm einstellen.
-- **Schleifenrate mit Kameras.** In der rohen Teleoperation brauchte ein Takt 38 bis 43 ms,
-  das wären weniger als 30 Hz.
-- **Latenz.** 1,66 s pro Plan führen zu ruckweiser Bewegung. Eine nähere Instanz oder
-  kleinere Anfragen könnten den Übertragungsanteil senken; das Modell selbst braucht 1,04 s.
-- **Modell auf echten Bildern.** Ob der SO-101-Checkpoint am NexArm ohne Fine-Tuning etwas
-  Sinnvolles plant, ist ungetestet.
-- **Bridge-Modus.** Die Frage, was die Firmware beim Verlassen des Bridge-Modus tut, ist in
-  `PORTING_NOTES.md` offen.
-- **Nicht gebaut:** Aufzeichnung als Dataset im Client (`--record`), Umrechnung der
-  Fork-Aufnahmen von Ticks in Grad.
+- **Follower calibration.** The gripper measures 1191/1192, allowed is from 1195.
+  `wrist_roll` jumps across the encoder limit. Zero points and signs per joint must be
+  set by someone at the arm.
+- **Loop rate with cameras.** In raw teleoperation one step took 38 to 43 ms,
+  which would be less than 30 Hz.
+- **Latency.** 1.66 s per plan leads to jerky motion. A closer instance or
+  smaller requests could reduce the transfer share; the model itself needs 1.04 s.
+- **Model on real images.** Whether the SO-101 checkpoint plans anything sensible on the NexArm without
+  fine-tuning is untested.
+- **Bridge mode.** The question of what the firmware does when leaving bridge mode is open in
+  `PORTING_NOTES.md`.
+- **Not built:** recording as a dataset in the client (`--record`), conversion of the
+  fork recordings from ticks to degrees.
 
-## Abweichungen von `CLOUD_BRIDGE.md`
+## Deviations from `CLOUD_BRIDGE.md`
 
-Die ursprüngliche Planung im Workspace-Ordner ist an diesen Stellen überholt:
+The original planning in the workspace folder is outdated in these places:
 
-- Der Code liegt in `cloud/`, nicht in `scripts/cloud/`.
-- Statt `session_start.py`, `session_stop.py` und `status.py` gibt es ein `deploy.py`, das
-  die Instanz auch selbst mietet. Es braucht keine `VAST_INSTANCE_ID`.
-- `/predict` nimmt eine Liste von bis zu acht Takten (`frames`) statt eines einzelnen
-  Bildpaars, weil der Checkpoint acht Takte Historie erwartet.
-- Die Antwort enthält nur `commands` und `seconds`, keine `request_id` und keine
-  aufgeschlüsselten Zeiten.
-- Der Server macht keinen Warmlauf. Der erste Plan dauert deshalb länger.
-- Im Dry-run bleibt `last_command` leer, damit keine Befehle als gesendet gelten, die der
-  Arm nie bekommen hat.
-- Die feste Kamera heißt in den Beispielen `scene` statt `front`.
+- The code lives in `cloud/`, not in `scripts/cloud/`.
+- Instead of `session_start.py`, `session_stop.py` and `status.py` there is one `deploy.py` that
+  also rents the instance itself. It does not need a `VAST_INSTANCE_ID`.
+- `/predict` takes a list of up to eight steps (`frames`) instead of a single
+  image pair, because the checkpoint expects eight steps of history.
+- The response contains only `commands` and `seconds`, no `request_id` and no
+  broken-down timings.
+- The server does no warm-up run. The first plan therefore takes longer.
+- In dry-run, `last_command` stays empty so that no commands count as sent that the
+  arm never received.
+- The fixed camera is called `scene` instead of `front` in the examples.
 
-## Nächste Schritte
+## Next steps
 
-1. Am Arm: Follower kalibrieren und die beiden Blocker (Greiferlimit, `wrist_roll`) klären.
-2. Client im Dry-run mit Arm und Kameras gegen das echte Modell laufen lassen und die
-   geplanten Befehle ansehen.
-3. Erst danach `--execute`, mit gesetzten Koordinatenlimits, freiem Arbeitsbereich und
-   einer Person am Netzschalter.
-4. Ohne Arm möglich: die Aufnahmen durch das Modell schicken und die Pläne mit den
-   Befehlen des Menschen vergleichen, sobald die 20 Runs da sind.
-5. Ohne Arm möglich: den Client mit `--sim` gegen das echte Modell laufen lassen und das
-   Video ansehen. Das prüft die Schleife und grob die Richtungen, aber nicht, ob das
-   Modell die Aufgabe löst.
+1. At the arm: calibrate the follower and resolve the two blockers (gripper limit, `wrist_roll`).
+2. Run the client in dry-run with arm and cameras against the real model and look at the
+   planned commands.
+3. Only after that `--execute`, with coordinate limits set, a clear workspace and
+   a person at the power switch.
+4. Possible without the arm: send the recordings through the model and compare the plans with the
+   human's commands, as soon as the 20 runs are there.
+5. Possible without the arm: run the client with `--sim` against the real model and watch the
+   video. This checks the loop and roughly the directions, but not whether the
+   model solves the task.
 
-## Kosten im Blick behalten
+## Keep an eye on costs
 
-`Strg+C` schließt nur den Tunnel. Die Instanz kostet weiter, bis `uv run cloud/deploy.py
-down` gelaufen ist. `down --destroy` löscht sie samt Modell.
+`Ctrl+C` only closes the tunnel. The instance keeps costing money until `uv run cloud/deploy.py
+down` has run. `down --destroy` deletes it together with the model.

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>NexArm Cloud &amp; Policy Architektur — Modulare Abhängigkeitskarte</title>
+<title>NexArm Cloud &amp; Policy Architecture: Modular Dependency Map</title>
 <style>
   :root {
     --bg: #0b101b;
@@ -288,22 +288,22 @@
 
 <header>
   <div>
-    <h1>NexArm Cloud, Policy &amp; Compute — Modulare Abhängigkeitskarte</h1>
-    <div class="sub">Klicke auf ein Szenario oben oder auf beliebige Bausteine im Graphen, um Abhängigkeiten, Dateien und Tauschgrenzen zu inspizieren.</div>
+    <h1>NexArm Cloud, Policy &amp; Compute: Modular Dependency Map</h1>
+    <div class="sub">Click a scenario above or any building block in the graph to inspect dependencies, files and swap boundaries.</div>
   </div>
   <div class="sub" style="text-align:right">
-    <b>LeRobot Pin:</b> <code>2f05d8f6</code> &middot; <b>Vertrag:</b> <code>/health</code> + <code>/predict</code> &middot; <b>Offline-HTML</b>
+    <b>LeRobot Pin:</b> <code>2f05d8f6</code> &middot; <b>Contract:</b> <code>/health</code> + <code>/predict</code> &middot; <b>Offline-HTML</b>
   </div>
 </header>
 
 <div class="toolbar" id="toolbar">
-  <span class="toolbar-label">Szenario / Kombi:</span>
-  <button class="combo active" data-preset="all">Gesamtgraph</button>
-  <button class="combo" data-preset="pi05_uni">Pi0.5 × Uni-GPU <span class="badge live">aktiv</span></button>
-  <button class="combo" data-preset="flux_vast">FLUX 3A × vast.ai <span class="badge live">aktiv</span></button>
+  <span class="toolbar-label">Scenario / combo:</span>
+  <button class="combo active" data-preset="all">Full graph</button>
+  <button class="combo" data-preset="pi05_uni">Pi0.5 × Uni-GPU <span class="badge live">active</span></button>
+  <button class="combo" data-preset="flux_vast">FLUX 3A × vast.ai <span class="badge live">active</span></button>
   <button class="combo" data-preset="flux_colab">FLUX 3A × Colab <span class="badge live">Training</span></button>
-  <button class="combo" data-preset="flux_modal">FLUX 3A × Modal <span class="badge live">aktiv</span></button>
-  <button class="combo" data-preset="local_sim">Lokal × Sim / Mock <span class="badge live">ohne Arm</span></button>
+  <button class="combo" data-preset="flux_modal">FLUX 3A × Modal <span class="badge live">active</span></button>
+  <button class="combo" data-preset="local_sim">Local × Sim / Mock <span class="badge live">no arm</span></button>
 </div>
 
 <div class="main">
@@ -333,13 +333,13 @@
         <text class="layer-title" x="222" y="34">2. Client (Laptop)</text>
 
         <rect class="layer-bg contract" x="408" y="14" width="144" height="612"/>
-        <text class="layer-title contract" x="418" y="34">3. HTTP-Vertrag</text>
+        <text class="layer-title contract" x="418" y="34">3. HTTP contract</text>
 
         <rect class="layer-bg" x="566" y="14" width="204" height="612"/>
         <text class="layer-title" x="578" y="34">4. Server &amp; Policies</text>
 
         <rect class="layer-bg" x="784" y="14" width="224" height="612"/>
-        <text class="layer-title" x="796" y="34">5. Compute-Provider</text>
+        <text class="layer-title" x="796" y="34">5. Compute providers</text>
 
         <rect class="layer-bg" x="1022" y="14" width="206" height="612"/>
         <text class="layer-title" x="1034" y="34">6. Shared Core &amp; Hub</text>
@@ -349,32 +349,32 @@
       </svg>
     </div>
     <div class="legend">
-      <div class="leg-item"><span class="leg-line" style="background:#38bdf8"></span> HTTP / Inferenz-Datenfluss</div>
-      <div class="leg-item"><span class="leg-line" style="background:#a78bfa"></span> Code- / Skript-Abhängigkeit</div>
-      <div class="leg-item"><span class="leg-line" style="border-top:3px dashed #34d399; background:none"></span> Checkpoint / Dataset-Artefakt</div>
-      <div class="leg-item"><span class="leg-line" style="border-top:3px dotted #fbbf24; background:none"></span> Geplante Modul-Erweiterung</div>
+      <div class="leg-item"><span class="leg-line" style="background:#38bdf8"></span> HTTP / inference data flow</div>
+      <div class="leg-item"><span class="leg-line" style="background:#a78bfa"></span> Code / script dependency</div>
+      <div class="leg-item"><span class="leg-line" style="border-top:3px dashed #34d399; background:none"></span> Checkpoint / dataset artifact</div>
+      <div class="leg-item"><span class="leg-line" style="border-top:3px dotted #fbbf24; background:none"></span> Planned module extension</div>
     </div>
   </div>
 
   <div class="sidebar">
     <div class="side-box" id="inspector">
-      <h2>Knoten-Inspektor <span class="badge live" id="insp-badge">bereit</span></h2>
+      <h2>Node inspector <span class="badge live" id="insp-badge">ready</span></h2>
       <div class="path-pill" id="insp-path">cloud/client.py</div>
-      <div class="kv" id="insp-desc">Klicke einen Baustein im Graphen an, um Rolle, Abhängigkeiten und Austauschbarkeit zu sehen.</div>
-      <div class="kv"><b>Hängt ab von / nutzt:</b><ul class="dep-list" id="insp-in"></ul></div>
-      <div class="kv"><b>Wird genutzt von / liefert an:</b><ul class="dep-list" id="insp-out"></ul></div>
+      <div class="kv" id="insp-desc">Click a building block in the graph to see its role, dependencies and swappability.</div>
+      <div class="kv"><b>Depends on / uses:</b><ul class="dep-list" id="insp-in"></ul></div>
+      <div class="kv"><b>Used by / delivers to:</b><ul class="dep-list" id="insp-out"></ul></div>
       <div class="kv" id="insp-swap"></div>
     </div>
 
     <div class="side-box">
-      <h2>Warum das modular ist (Upgrades jetzt eingebaut!)</h2>
-      <div class="kv"><b>Kern-Idee:</b> Der HTTP-Vertrag (<code>/health</code> + <code>/predict</code>) trennt <b>Roboter + Safety</b> (Schicht 1–2) sauber von <b>Policy + GPU</b> (Schicht 4–5).</div>
+      <h2>Why this is modular (upgrades now built in!)</h2>
+      <div class="kv"><b>Core idea:</b> The HTTP contract (<code>/health</code> + <code>/predict</code>) cleanly separates <b>robot + safety</b> (layers 1-2) from <b>policy + GPU</b> (layers 4-5).</div>
       <div class="upgrade-item" style="border-left-color: var(--green); background: rgba(52, 211, 153, 0.06);">
-        <b>Live — <code>cloud/modal_serve.py</code>:</b> Stellt <code>server.py</code> per <code>@modal.asgi_app()</code> als direkte HTTPS-URL bereit (inkl. optionalem Bearer-Token &amp; geteiltem Volume). Exakt derselbe Client:
-        <br/><code>uv run python cloud/client.py --url https://...modal.run --config ...</code> (ohne SSH-Tunnel!).
+        <b>Live: <code>cloud/modal_serve.py</code>:</b> Exposes <code>server.py</code> as a direct HTTPS URL via <code>@modal.asgi_app()</code> (including an optional bearer token &amp; shared volume). Exactly the same client:
+        <br/><code>uv run python cloud/client.py --url https://...modal.run --config ...</code> (no SSH tunnel!).
       </div>
       <div class="upgrade-item" style="border-left-color: var(--green); background: rgba(52, 211, 153, 0.06);">
-        <b>Live — Auto-Negotiation in <code>client.py</code>:</b> <code>client.py</code> liest <code>policy_type</code>, <code>n_obs_steps</code> und <code>n_action_steps</code> automatisch aus <code>/health</code> — <code>--no-resize</code>, <code>--history</code> und <code>--plan-steps</code> sind nur noch optionale Overrides.
+        <b>Live: auto-negotiation in <code>client.py</code>:</b> <code>client.py</code> reads <code>policy_type</code>, <code>n_obs_steps</code> and <code>n_action_steps</code> automatically from <code>/health</code>, so <code>--no-resize</code>, <code>--history</code> and <code>--plan-steps</code> are now only optional overrides.
       </div>
     </div>
   </div>
@@ -382,15 +382,15 @@
 
 <div class="bottom-grid">
   <div class="side-box">
-    <h2 id="combo-title">Szenario-Kommandos</h2>
+    <h2 id="combo-title">Scenario commands</h2>
     <div class="kv" id="combo-desc"></div>
     <pre class="cmd" id="combo-cmd"></pre>
   </div>
   <div class="side-box">
-    <h2>Policy-Vertragsvergleich (für <code>client.py</code> &amp; <code>server.py</code>)</h2>
-    <div class="kv"><b>FLUX 3 Action (<code>Flux3Model</code>):</b> erwartet <code>8</code> History-Ticks, <code>256×256</code>-Bilder, <code>last_command</code>-Anker, SO-101-Winkel, liefert <code>32</code> Steps (~<code>1,0 s</code> auf 5090). Training: <code>colab.py</code>, <code>deploy.py</code>, <code>modal_train.py</code>.</div>
-    <div class="kv"><b>Pi0.5 (<code>Pi05Model</code>):</b> braucht nur <code>1</code> Frame, native <code>640×480</code>-Bilder (<code>--no-resize</code>), Checkpoint-eigene Quantile; liefert bis zu <code>50</code> (Default <code>32</code>) Steps (~<code>0,21 s</code> auf Uni-L20). Training: <code>train_pi05_expert_v2.slurm</code>.</div>
-    <div class="kv"><b>SO-101-Mapping (<code>calib/nexarm_to_so101.json</code>):</b> bleibt beim Client (oder im Robot-Plugin) — egal ob FLUX3 oder Pi0.5 auf <code>*_so101</code>-Daten trainiert wurde.</div>
+    <h2>Policy contract comparison (for <code>client.py</code> &amp; <code>server.py</code>)</h2>
+    <div class="kv"><b>FLUX 3 Action (<code>Flux3Model</code>):</b> expects <code>8</code> history ticks, <code>256×256</code> images, a <code>last_command</code> anchor and SO-101 angles, returns <code>32</code> steps (~<code>1.0 s</code> on a 5090). Training: <code>colab.py</code>, <code>deploy.py</code>, <code>modal_train.py</code>.</div>
+    <div class="kv"><b>Pi0.5 (<code>Pi05Model</code>):</b> needs only <code>1</code> frame, native <code>640×480</code> images (<code>--no-resize</code>) and the checkpoint's own quantiles; returns up to <code>50</code> (default <code>32</code>) steps (~<code>0.21 s</code> on the university L20). Training: <code>train_pi05_expert_v2.slurm</code>.</div>
+    <div class="kv"><b>SO-101-Mapping (<code>calib/nexarm_to_so101.json</code>):</b> stays with the client (or in the robot plugin), no matter whether FLUX3 or Pi0.5 was trained on <code>*_so101</code> data.</div>
   </div>
 </div>
 
@@ -399,173 +399,173 @@ const NODES = [
   // Layer 1: Hardware & Calib (x=24, w=160)
   {
     id: "hw", x: 24, y: 64, w: 160, h: 74,
-    fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "ECHTER ARM",
-    title: "NexArm + Kameras", sub: "lerobot_robot_nexarm",
+    fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "REAL ARM",
+    title: "NexArm + cameras", sub: "lerobot_robot_nexarm",
     path: "src/lerobot_robot_nexarm/",
-    desc: "Realer 6-DoF Follower (HX-30HM, 1 Mbps Serial) + OpenCV Scene/Wrist (640x480 @ 30 Hz).",
-    swap: "Tauschbar mit MuJoCo (sim.py) oder FakeRobot für Tests ohne Arm."
+    desc: "Real 6-DoF follower (HX-30HM, 1 Mbps serial) + OpenCV scene/wrist (640x480 @ 30 Hz).",
+    swap: "Swappable with MuJoCo (sim.py) or FakeRobot for tests without the arm."
   },
   {
     id: "sim", x: 24, y: 166, w: 160, h: 68,
     fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "SIMULATION",
     title: "MuJoCo / FakeRobot", sub: "cloud/sim.py + FakeRobot",
     path: "cloud/sim.py",
-    desc: "Software-Zwilling (MujocoRobot --sim oder FakeRobot --fake-robot) mit identischer Robot-Schnittstelle.",
-    swap: "Gleicher client.py, nur Flag --sim oder --fake-robot statt --config."
+    desc: "Software twin (MujocoRobot --sim or FakeRobot --fake-robot) with an identical robot interface.",
+    swap: "Same client.py, only the --sim or --fake-robot flag instead of --config."
   },
   {
     id: "calib", x: 24, y: 266, w: 160, h: 78,
-    fill: "#1a2234", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "KOORDINATEN",
+    fill: "#1a2234", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "COORDINATES",
     title: "SO-101 Mapping", sub: "nexarm_to_so101.json",
     path: "calib/nexarm_to_so101.json",
-    desc: "Verlustfreie Umrechnung NexArm <-> SO-101 (Vorzeichen & CAD-Offsets) plus Calibration-Limits.",
-    swap: "Bei nativen Checkpoints weglassen; bei allen *_so101-Modellen Pflicht."
+    desc: "Lossless conversion NexArm <-> SO-101 (signs & CAD offsets) plus calibration limits.",
+    swap: "Omit for native checkpoints; required for all *_so101 models."
   },
   {
     id: "conv", x: 24, y: 376, w: 160, h: 72,
     fill: "#1a2234", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "DATASET-PREP",
     title: "Dataset Converter", sub: "convert_dataset_to_so101.py",
     path: "tools/convert_dataset_to_so101.py",
-    desc: "Konvertiert rohe NexArm-Datasets in SO-101-Koordinaten und berechnet exakte Quantile/Stats neu.",
-    swap: "Unabhängiges Offline-Skript vor dem Hub-Upload."
+    desc: "Converts raw NexArm datasets into SO-101 coordinates and recomputes exact quantiles/stats.",
+    swap: "Standalone offline script run before the Hub upload."
   },
 
   // Layer 2: Client (x=222, w=160)
   {
     id: "client", x: 222, y: 108, w: 160, h: 120,
-    fill: "#15253f", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "IMMER GLEICH",
+    fill: "#15253f", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "ALWAYS THE SAME",
     title: "cloud/client.py", sub: "30 Hz + Safety Guards",
     path: "cloud/client.py",
-    desc: "Zentraler Laptop-Client: liest Arm+Kameras, verhandelt Policy-Parameter per /health, mappt SO-101, prüft Drift/Sprünge/Travel, sendet mit 30 Hz.",
-    swap: "Spricht NUR HTTP (/health, /predict) — egal welche Policy oder welcher GPU-Host dahintersteckt."
+    desc: "Central laptop client: reads arm+cameras, negotiates policy parameters via /health, maps SO-101, checks drift/jumps/travel, sends at 30 Hz.",
+    swap: "Speaks ONLY HTTP (/health, /predict), no matter which policy or GPU host is behind it."
   },
   {
     id: "replay", x: 222, y: 274, w: 160, h: 74,
     fill: "#182135", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "OFFLINE EVAL",
     title: "cloud/replay_eval.py", sub: "Dataset vs Server MSE",
     path: "cloud/replay_eval.py",
-    desc: "Vergleicht Server-Vorhersagen gegen aufgezeichnete Episoden (Model vs Hold), ohne Arm zu bewegen.",
-    swap: "Nutzt direkt encode_image & http_predict aus cloud/client.py."
+    desc: "Compares server predictions against recorded episodes (model vs hold) without moving the arm.",
+    swap: "Uses encode_image & http_predict directly from cloud/client.py."
   },
 
   // Layer 3: Contract (x=420, w=120)
   {
     id: "contract", x: 420, y: 118, w: 120, h: 152,
-    fill: "#0f2338", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "MODULGRENZE",
+    fill: "#0f2338", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "MODULE BOUNDARY",
     title: "HTTP API", sub: "/health + /predict",
     path: "cloud/server.py (FastAPI)",
-    desc: "GET /health meldet ready, policy_type, n_obs_steps, n_action_steps. POST /predict nimmt {task, frames} und liefert {commands, seconds}.",
-    swap: "Erreichbar via SSH-Tunnel (127.0.0.1:8000) ODER direktes HTTPS (z. B. Modal)."
+    desc: "GET /health reports ready, policy_type, n_obs_steps, n_action_steps. POST /predict takes {task, frames} and returns {commands, seconds}.",
+    swap: "Reachable via SSH tunnel (127.0.0.1:8000) OR direct HTTPS (e.g. Modal)."
   },
 
   // Layer 4: Server & Policies (x=578, w=180)
   {
     id: "server", x: 578, y: 92, w: 180, h: 80,
     fill: "#16263d", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "FASTAPI SERVER",
-    title: "cloud/server.py", sub: "Zustandslos + Lock",
+    title: "cloud/server.py", sub: "Stateless + lock",
     path: "cloud/server.py",
-    desc: "Einheitlicher Inferenz-Host: lädt ein Policy-Backend und resettet Pre-/Postprocessor je Request.",
-    swap: "Läuft auf Uni-GPU, vast.ai oder im Modal-Container."
+    desc: "Unified inference host: loads one policy backend and resets the pre/postprocessor per request.",
+    swap: "Runs on the university GPU, vast.ai or in the Modal container."
   },
   {
     id: "p_flux3", x: 578, y: 204, w: 180, h: 74,
     fill: "#1b2238", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "POLICY",
     title: "Flux3Model", sub: "8 Frames | 256x256 | LoRA",
     path: "cloud/server.py (Flux3Model)",
-    desc: "FLUX 3 Action (BFL SO-101 Checkpoint + optionaler LoRA-Adapter + text_encoder/video_vae).",
-    swap: "Braucht ~16-24 GB VRAM + NATTEN + PyTorch cu128."
+    desc: "FLUX 3 Action (BFL SO-101 checkpoint + optional LoRA adapter + text_encoder/video_vae).",
+    swap: "Needs ~16-24 GB VRAM + NATTEN + PyTorch cu128."
   },
   {
     id: "p_pi05", x: 578, y: 308, w: 180, h: 74,
     fill: "#1b2238", stroke: "#34d399", tagColor: "#34d399", tag: "POLICY",
     title: "Pi05Model", sub: "1 Frame | 640x480 | Expert/LoRA",
     path: "cloud/server.py (Pi05Model)",
-    desc: "Pi0.5 (Action-Expert oder LoRA), nutzt eigene Checkpoint-Quantile + PaliGemma-Tokenizer.",
-    swap: "Braucht ~10-16 GB VRAM (auch halbe L20 --gres=shard:1)."
+    desc: "Pi0.5 (action expert or LoRA), uses its own checkpoint quantiles + PaliGemma tokenizer.",
+    swap: "Needs ~10-16 GB VRAM (half an L20 with --gres=shard:1 also works)."
   },
   {
     id: "p_mock", x: 578, y: 412, w: 180, h: 66,
     fill: "#1b2238", stroke: "#93a4c3", tagColor: "#93a4c3", tag: "TEST-MOCK",
     title: "Mock / SweepModel", sub: "--mock | --mock-sweep",
     path: "cloud/server.py",
-    desc: "Kein ML-Modell, keine GPU: hält den State oder fährt eine langsame Sinus-Testbewegung.",
-    swap: "Für reine Tunnel-, Client- und Sim-Tests."
+    desc: "No ML model, no GPU: holds the state or runs a slow sine test motion.",
+    swap: "For pure tunnel, client and sim tests."
   },
 
   // Layer 5: Compute Providers (x=796, w=200)
   {
     id: "uni", x: 796, y: 64, w: 200, h: 88,
     fill: "#162a2a", stroke: "#34d399", tagColor: "#34d399", tag: "SLURM | 8x L20 46G",
-    title: "Uni-GPU (10.14.17.180)", sub: "serve_pi05 + train_pi05",
+    title: "University GPU (10.14.17.180)", sub: "serve_pi05 + train_pi05",
     path: "~/serve_pi05.slurm & ~/train_pi05_expert_v2.slurm",
-    desc: "Kostenlose Uni-L20-Karten per Slurm (sbatch) und SSH-Tunnel (-L 8000:127.0.0.1:8000). Läuft offline über /data/raachmario.",
-    swap: "Kann Pi0.5 UND (mit flux3-Extra + NATTEN) auch FLUX3 trainieren/serven."
+    desc: "Free university L20 cards via Slurm (sbatch) and SSH tunnel (-L 8000:127.0.0.1:8000). Runs offline from /data/raachmario.",
+    swap: "Can train/serve Pi0.5 AND (with the flux3 extra + NATTEN) also FLUX3."
   },
   {
     id: "vast", x: 796, y: 176, w: 200, h: 86,
     fill: "#192238", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "RENTED GPU | 5090",
     title: "vast.ai (deploy.py)", sub: "train + up (Tunnel)",
     path: "cloud/deploy.py",
-    desc: "Mietet RTX 5090, lädt server.py/setup_remote.sh hoch, startet FLUX3-Training oder Server + SSH-Tunnel automatisch.",
-    swap: "Unterstützt FLUX3 Training & Serving; Pi0.5-Support analog nachrüstbar."
+    desc: "Rents an RTX 5090, uploads server.py/setup_remote.sh, starts FLUX3 training or the server + SSH tunnel automatically.",
+    swap: "Supports FLUX3 training & serving; Pi0.5 support can be added the same way."
   },
   {
     id: "colab", x: 796, y: 286, w: 200, h: 78,
     fill: "#1c2136", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "COLAB CLI (WSL)",
-    title: "Google Colab (colab.py)", sub: "Nur Training -> HF Hub",
+    title: "Google Colab (colab.py)", sub: "Training only -> HF Hub",
     path: "cloud/colab.py",
-    desc: "Startet A100/G4-Sessions über google-colab-cli, synct Checkpoints live nach HF Hub. Kein langes Live-Serving.",
-    swap: "Exportiert Adapter auf HF -> Serving dann auf vast.ai, Uni-GPU oder Modal."
+    desc: "Starts A100/G4 sessions via google-colab-cli, syncs checkpoints live to the HF Hub. No long-running live serving.",
+    swap: "Exports adapters to HF -> serving then on vast.ai, the university GPU or Modal."
   },
   {
     id: "modal", x: 796, y: 388, w: 200, h: 92,
     fill: "#162a2a", stroke: "#34d399", tagColor: "#34d399", tag: "SERVERLESS L40S/A100",
     title: "Modal (train + serve)", sub: "modal_train + modal_serve",
     path: "cloud/modal_train.py & cloud/modal_serve.py",
-    desc: "Serverless GPU: Image mit LeRobot+NATTEN gecacht, 25 GB F3A-Gewichte auf geteiltem Volume. Direktes HTTPS-Serving via @modal.asgi_app() mit optionalem Bearer-Auth und Auto-Scaledown.",
-    swap: "Ideal für 'FLUX3 + LoRA auf Modal + gleicher client.py ohne SSH-Tunnel'."
+    desc: "Serverless GPU: image with LeRobot+NATTEN cached, 25 GB of F3A weights on a shared volume. Direct HTTPS serving via @modal.asgi_app() with optional bearer auth and auto scale-down.",
+    swap: "Ideal for 'FLUX3 + LoRA on Modal + the same client.py without an SSH tunnel'."
   },
   {
     id: "lab13", x: 796, y: 504, w: 200, h: 66,
-    fill: "#181d2b", stroke: "#64748b", tagColor: "#94a3b8", tag: "SEPARAT",
+    fill: "#181d2b", stroke: "#64748b", tagColor: "#94a3b8", tag: "SEPARATE",
     title: "ACT Coursework (lab13)", sub: "cloud/lab13.py",
     path: "cloud/lab13.py",
-    desc: "Eigenständiges Kurs-Skript für ACT auf vast.ai RTX 4090 (unabhängig von FLUX3/Pi0.5).",
-    swap: "Separat vom HTTP-Inferenz-Stack."
+    desc: "Standalone course script for ACT on a vast.ai RTX 4090 (independent of FLUX3/Pi0.5).",
+    swap: "Separate from the HTTP inference stack."
   },
 
   // Layer 6: Shared Core & Artifacts (x=1034, w=182)
   {
     id: "common", x: 1034, y: 64, w: 182, h: 86,
     fill: "#1c2036", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "SHARED RECIPE",
-    title: "lora_common.py", sub: "F3A Rezept + HF Sync",
+    title: "lora_common.py", sub: "F3A recipe + HF sync",
     path: "cloud/lora_common.py",
-    desc: "Gemeinsames F3A-LoRA-Trainingsrezept, Dataset-Download-Check, Log-Parser (curves) & .env Token-Loader.",
-    swap: "Wird von deploy.py, colab.py und modal_train.py gemeinsam genutzt."
+    desc: "Shared F3A LoRA training recipe, dataset download check, log parser (curves) & .env token loader.",
+    swap: "Shared by deploy.py, colab.py and modal_train.py."
   },
   {
     id: "setup", x: 1034, y: 174, w: 182, h: 82,
     fill: "#1c2036", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "SHARED ENV",
     title: "setup_remote.sh", sub: "LeRobot + NATTEN + F3A",
     path: "cloud/setup_remote.sh",
-    desc: "Idempotentes GPU-Setup: LeRobot @ 2f05d8f6, Torch 2.11 cu128, NATTEN, 25 GB F3A-Basisgewichte, tmux-Server.",
-    swap: "Identische Laufzeitumgebung auf vast.ai, Colab und Modal."
+    desc: "Idempotent GPU setup: LeRobot @ 2f05d8f6, Torch 2.11 cu128, NATTEN, 25 GB of F3A base weights, tmux server.",
+    swap: "Identical runtime environment on vast.ai, Colab and Modal."
   },
   {
     id: "hf", x: 1034, y: 284, w: 182, h: 102,
-    fill: "#152522", stroke: "#34d399", tagColor: "#34d399", tag: "ARTEFAKT-BUS",
+    fill: "#152522", stroke: "#34d399", tagColor: "#34d399", tag: "ARTIFACT BUS",
     title: "Hugging Face Hub", sub: "Datasets & Checkpoints",
     path: "Mario12355/*",
-    desc: "Zentrale Drehscheibe: nexarm_chess_v2_so101, nexarm_queenskiss_v1_so101, LoRA-Adapter & nexarm_pi05_queenskiss_expert_v2.",
-    swap: "Trennt Training-Ort komplett vom Inferenz-Ort."
+    desc: "Central hub: nexarm_chess_v2_so101, nexarm_queenskiss_v1_so101, LoRA adapters & nexarm_pi05_queenskiss_expert_v2.",
+    swap: "Fully decouples where training runs from where inference runs."
   },
   {
     id: "unidata", x: 1034, y: 414, w: 182, h: 92,
     fill: "#152522", stroke: "#34d399", tagColor: "#34d399", tag: "OFFLINE NVME",
-    title: "Uni /data/raachmario", sub: "Models, Data, Outputs",
+    title: "University /data/raachmario", sub: "Models, Data, Outputs",
     path: "/data/raachmario/",
-    desc: "Lokaler Spiegel auf dem Uni-Server (huggingface.co dort blockiert): lerobot/.venv, pi05_base, Tokenizer, Dataset, Checkpoints.",
-    swap: "Ermöglicht HF_HUB_OFFLINE=1 Training & Serving auf Slurm."
+    desc: "Local mirror on the university server (huggingface.co is blocked there): lerobot/.venv, pi05_base, tokenizer, dataset, checkpoints.",
+    swap: "Enables HF_HUB_OFFLINE=1 training & serving on Slurm."
   }
 ];
 
@@ -585,12 +585,12 @@ const EDGES = [
   { id: "e_p_uni", from: "p_pi05", to: "uni", type: "http", label: "serve_pi05.slurm" },
   { id: "e_f3_vast", from: "p_flux3", to: "vast", type: "http", label: "deploy.py up" },
   { id: "e_f3_mod", from: "p_flux3", to: "modal", type: "http", label: "modal_serve.py" },
-  { id: "e_mod_con", from: "modal", to: "contract", type: "http", label: "direktes HTTPS" },
-  { id: "e_vast_com", from: "vast", to: "common", type: "code", label: "Rezept" },
+  { id: "e_mod_con", from: "modal", to: "contract", type: "http", label: "direct HTTPS" },
+  { id: "e_vast_com", from: "vast", to: "common", type: "code", label: "recipe" },
   { id: "e_vast_set", from: "vast", to: "setup", type: "code", label: "provision" },
-  { id: "e_col_com", from: "colab", to: "common", type: "code", label: "Rezept" },
+  { id: "e_col_com", from: "colab", to: "common", type: "code", label: "recipe" },
   { id: "e_col_set", from: "colab", to: "setup", type: "code", label: "provision" },
-  { id: "e_mod_com", from: "modal", to: "common", type: "code", label: "Rezept" },
+  { id: "e_mod_com", from: "modal", to: "common", type: "code", label: "recipe" },
   { id: "e_mod_set", from: "modal", to: "setup", type: "code", label: "Image+Vol" },
   { id: "e_com_hf", from: "common", to: "hf", type: "artifact", label: "Data & Adapter" },
   { id: "e_set_hf", from: "setup", to: "hf", type: "artifact", label: "F3A Weights" },
@@ -601,24 +601,24 @@ const EDGES = [
 
 const PRESETS = {
   all: {
-    title: "Gesamtarchitektur — Alle Module & Tauschgrenzen",
-    desc: "Alle Skripte in cloud/ und auf dem Uni-Server. Jede Schicht lässt sich einzeln austauschen, solange der HTTP-Vertrag (/health + /predict) stabil bleibt.",
+    title: "Full architecture: all modules & swap boundaries",
+    desc: "All scripts in cloud/ and on the university server. Each layer can be swapped on its own as long as the HTTP contract (/health + /predict) stays stable.",
     nodes: NODES.map(n => n.id),
     edges: EDGES.map(e => e.id),
-    cmd: "# Beliebige Kombi oben auswählen, um den exakten Start-Workflow zu sehen."
+    cmd: "# Pick any combo above to see the exact startup workflow."
   },
   pi05_uni: {
-    title: "Pi0.5 × Uni-GPU (Slurm L20 + SSH-Tunnel + Laptop-Client)",
-    desc: "Aktuell fertig eingerichtet und getestet: Training auf voller L20 (15k Steps, 11.5 h), Inferenz auf halber L20 (--gres=shard:1, ~0.21 s/Plan) über SSH-Tunnel.",
+    title: "Pi0.5 × university GPU (Slurm L20 + SSH tunnel + laptop client)",
+    desc: "Currently set up and tested: training on a full L20 (15k steps, 11.5 h), inference on half an L20 (--gres=shard:1, ~0.21 s/plan) via SSH tunnel.",
     nodes: ["hw", "calib", "client", "contract", "server", "p_pi05", "uni", "unidata", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_pi", "e_p_uni", "e_uni_nv", "e_hf_nv"],
-    cmd: `# 1) Auf Uni-Server (ssh raachmario@10.14.17.180):
+    cmd: `# 1) On the university server (ssh raachmario@10.14.17.180):
 sbatch ~/serve_pi05.slurm
 
-# 2) Auf Laptop (PowerShell Fenster 1 — Tunnel offen halten):
+# 2) On the laptop (PowerShell window 1, keep the tunnel open):
 ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180
 
-# 3) Auf Laptop (PowerShell Fenster 2 — erst ohne --execute testen!):
+# 3) On the laptop (PowerShell window 2, test without --execute first!):
 uv run python cloud/client.py \\
   --config examples/nexarm/inference.yaml \\
   --no-resize --history 1 --plan-steps 32 \\
@@ -627,58 +627,58 @@ uv run python cloud/client.py \\
   --execute`
   },
   flux_vast: {
-    title: "FLUX 3 Action × vast.ai (RTX 5090 Training + Live-Serving)",
-    desc: "deploy.py orchestriert alles auf vast.ai: setup_remote.sh installiert LeRobot+NATTEN, lora_common trainiert LoRA, und `up` startet server.py (Flux3Model) inkl. automatischem SSH-Tunnel.",
+    title: "FLUX 3 Action × vast.ai (RTX 5090 training + live serving)",
+    desc: "deploy.py orchestrates everything on vast.ai: setup_remote.sh installs LeRobot+NATTEN, lora_common trains the LoRA and `up` starts server.py (Flux3Model) including an automatic SSH tunnel.",
     nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "vast", "common", "setup", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_vast", "e_vast_com", "e_vast_set", "e_com_hf", "e_set_hf", "e_vast_hf"],
-    cmd: `# Training auf gemieteter RTX 5090:
+    cmd: `# Training on a rented RTX 5090:
 uv run cloud/deploy.py train --dataset-repo Mario12355/nexarm_chess_v2_so101 --run chess_v2 --batch-size 1
 
-# Server + automatischen SSH-Tunnel auf Port 8000 starten:
+# Start the server + automatic SSH tunnel on port 8000:
 uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_chess_v2_so101_5k
 
-# Gleicher client.py (ohne --no-resize, da FLUX3 8x 256x256 erwartet):
+# Same client.py (without --no-resize, since FLUX3 expects 8x 256x256):
 uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "move the white pawn from e2 to e4" --execute`
   },
   flux_colab: {
-    title: "FLUX 3 Action × Google Colab (Training in WSL -> HF Hub -> Serving)",
-    desc: "colab.py nutzt exakt dasselbe Rezept (lora_common + setup_remote.sh), läuft aber in WSL über google-colab-cli und pusht Checkpoints direkt nach Hugging Face. Zum Ausführen lädt z. B. vast.ai (--adapter-repo) den Adapter.",
+    title: "FLUX 3 Action × Google Colab (training in WSL -> HF Hub -> serving)",
+    desc: "colab.py uses exactly the same recipe (lora_common + setup_remote.sh) but runs in WSL via google-colab-cli and pushes checkpoints directly to Hugging Face. For execution, e.g. vast.ai (--adapter-repo) loads the adapter.",
     nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "colab", "vast", "common", "setup", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_vast", "e_col_com", "e_col_set", "e_com_hf", "e_set_hf", "e_vast_hf"],
     cmd: `# Training in WSL Ubuntu:
 python3 cloud/colab.py train --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_flux3 --steps 5000 --stop-after
 
-# Adapter danach auf vast.ai (oder anderem Server) laden & per Tunnel bedienen:
+# Then load the adapter on vast.ai (or another server) & serve it via tunnel:
 uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_qk_flux3
 uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "Queens Kiss - ..." --execute`
   },
   flux_modal: {
-    title: "FLUX 3 Action × Modal (Serverless Training + HTTPS Serving ohne Tunnel)",
-    desc: "modal_train.py und modal_serve.py teilen sich dasselbe Modal-Volume (25 GB F3A-Gewichte nur 1x). modal_serve.py lädt optional jeden LoRA-Adapter vom HF Hub (ohne Image-Rebuild) und exponiert server.py per HTTPS — client.py verhandelt history/resize automatisch über /health.",
+    title: "FLUX 3 Action × Modal (serverless training + HTTPS serving without a tunnel)",
+    desc: "modal_train.py and modal_serve.py share the same Modal volume (25 GB of F3A weights stored only once). modal_serve.py optionally loads any LoRA adapter from the HF Hub (without an image rebuild) and exposes server.py over HTTPS; client.py negotiates history/resize automatically via /health.",
     nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "modal", "common", "setup", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_mod", "e_mod_con", "e_mod_com", "e_mod_set", "e_com_hf", "e_set_hf"],
-    cmd: `# 1) Optional: FLUX3-LoRA Training auf Modal:
+    cmd: `# 1) Optional: FLUX3 LoRA training on Modal:
 modal deploy cloud/modal_train.py
 modal run cloud/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
 
-# 2) FLUX3 + LoRA auf Modal live deployen (kein Image-Rebuild beim Adapter-Wechsel!):
+# 2) Deploy FLUX3 + LoRA live on Modal (no image rebuild when switching adapters!):
 $env:NEXARM_ADAPTER_REPO = "Mario12355/nexarm_lora_chess_v2_so101_5k"
 $env:NEXARM_API_TOKEN = "<optional-bearer-token>"
 modal deploy cloud/modal_serve.py
-# -> liefert z. B. https://<workspace>--nexarm-serve-flux3server-web.modal.run
+# -> returns e.g. https://<workspace>--nexarm-serve-flux3server-web.modal.run
 
-# 3) Derselbe client.py ohne SSH-Tunnel (auto-negotiation via /health):
+# 3) The same client.py without an SSH tunnel (auto-negotiation via /health):
 uv run python cloud/client.py --url https://<workspace>--nexarm-serve-flux3server-web.modal.run --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "move the white pawn from e2 to e4" --execute`
   },
   local_sim: {
-    title: "Lokal ohne Hardware — Mock-Server, MuJoCo-Sim & Offline-Replay",
-    desc: "Perfekt zum Testen von Pipeline-Änderungen: FakeRobot oder MuJoCo (sim.py) ersetzen den NexArm; Mock/SweepModel ersetzt die GPU; replay_eval.py misst Offline-MSE auf gespeicherten Episoden.",
+    title: "Local without hardware: mock server, MuJoCo sim & offline replay",
+    desc: "Perfect for testing pipeline changes: FakeRobot or MuJoCo (sim.py) replace the NexArm, Mock/SweepModel replaces the GPU, replay_eval.py measures offline MSE on saved episodes.",
     nodes: ["sim", "calib", "client", "replay", "contract", "server", "p_mock"],
     edges: ["e_sim_cli", "e_cal_cli", "e_cli_rep", "e_rep_con", "e_cli_con", "e_con_srv", "e_srv_mk"],
-    cmd: `# Terminal 1 — lokaler Mock-Server ohne GPU:
+    cmd: `# Terminal 1: local mock server without GPU:
 uv run --with fastapi --with uvicorn cloud/server.py --mock-sweep
 
-# Terminal 2 — Client mit MuJoCo-Simulation (oder --fake-robot):
+# Terminal 2: client with MuJoCo simulation (or --fake-robot):
 uv run --with mujoco python cloud/client.py --sim third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/scene.xml --video outputs/sim.mp4 --execute`
   }
 };
@@ -819,9 +819,9 @@ function selectNode(id) {
 
   const inc = EDGES.filter(e => e.to === id).map(e => `<li><code>${nodeById[e.from].title}</code> (${e.label})</li>`);
   const out = EDGES.filter(e => e.from === id).map(e => `<li><code>${nodeById[e.to].title}</code> (${e.label})</li>`);
-  document.getElementById("insp-in").innerHTML = inc.length ? inc.join("") : "<li>(Eingang / Hardware-Ursprung)</li>";
-  document.getElementById("insp-out").innerHTML = out.length ? out.join("") : "<li>(Endpunkt / Speicher)</li>";
-  document.getElementById("insp-swap").innerHTML = `<b>Austauschbarkeit:</b> ${n.swap}`;
+  document.getElementById("insp-in").innerHTML = inc.length ? inc.join("") : "<li>(input / hardware origin)</li>";
+  document.getElementById("insp-out").innerHTML = out.length ? out.join("") : "<li>(endpoint / storage)</li>";
+  document.getElementById("insp-swap").innerHTML = `<b>Swappability:</b> ${n.swap}`;
 }
 
 document.querySelectorAll("button.combo").forEach(btn => {

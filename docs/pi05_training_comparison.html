@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Pi0.5 — Trainingsvergleich (v2 vs. v3 vs. v4)</title>
+<title>Pi0.5: Training Comparison (v2 vs. v3 vs. v4)</title>
 <style>
   :root {
     --bg: #0b0f17;
@@ -198,29 +198,29 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>Pi0.5 — Trainingsverlauf & Vergleich (v2 vs. v3 vs. v4)</h1>
-      <p class="subtitle">Vergleich des gestern getesteten Modells (v2, Vision eingefroren) gegen die neuen Full-Vision-Runs auf Clean108</p>
+      <h1>Pi0.5: Training Progress & Comparison (v2 vs. v3 vs. v4)</h1>
+      <p class="subtitle">Comparison of the model tested yesterday (v2, vision frozen) against the new full-vision runs on Clean108</p>
     </div>
   </header>
 
-  <div class="banner"><strong>Hinweis zum Uni-Server:</strong> Der Uni-Server <code>10.14.17.180</code> war um 13:48 Uhr nicht erreichbar (wahrscheinlich kein Uni-WLAN/VPN aktiv). Gezeigt werden alle verifizierten Log-Messpunkte bis <strong>12:41 Uhr (2,50 Epochen, Loss 0,021)</strong>; <code>Job 421</code> läuft auf dem Server weiter (nächste Checkpoints <code>012000</code> ca. 14:55 Uhr, <code>015000</code> ca. 17:15 Uhr).</div>
+  <div class="banner"><strong>Note on the university server:</strong> The university server <code>10.14.17.180</code> was not reachable at 13:48 (probably no university Wi-Fi/VPN active). Shown are all verified log measurement points up to <strong>12:41 (2.50 epochs, loss 0.021)</strong>; <code>Job 421</code> keeps running on the server (next checkpoints <code>012000</code> at about 14:55, <code>015000</code> at about 17:15).</div>
 
   <div class="cards" id="cards"></div>
 
   <div class="controls">
     <div class="ctrl-group">
-      <span class="ctrl-label">X-Achse:</span>
-      <button class="seg active" data-x="epoch">Epochen</button>
-      <button class="seg" data-x="samples">Gesehene Samples</button>
+      <span class="ctrl-label">X axis:</span>
+      <button class="seg active" data-x="epoch">Epochs</button>
+      <button class="seg" data-x="samples">Samples seen</button>
       <button class="seg" data-x="step">Steps</button>
     </div>
     <div class="ctrl-group">
-      <span class="ctrl-label">Y-Skala:</span>
+      <span class="ctrl-label">Y scale:</span>
       <button class="seg active" data-y="linear">Linear</button>
       <button class="seg" data-y="log">Log</button>
     </div>
     <div class="ctrl-group" id="smooth-group">
-      <span class="ctrl-label">Glättung (EMA):</span>
+      <span class="ctrl-label">Smoothing (EMA):</span>
       <input type="range" id="emaRange" min="0" max="0.92" step="0.04" value="0.0" />
       <span id="emaLabel">0%</span>
     </div>
@@ -230,14 +230,14 @@
   <div class="grid" id="chartsGrid"></div>
 
   <footer>
-    <span>Quelle: Verifizierte Slurm-Log-Messpunkte von Job 374 (v2), Job 403 (v3) und Job 417/421 (v4)</span>
-    <span>Hover über beliebigen Punkt für exakten Vergleich &middot; Klick auf Legende blendet Kurven ein/aus</span>
+    <span>Source: verified Slurm log measurement points from job 374 (v2), job 403 (v3) and job 417/421 (v4)</span>
+    <span>Hover over any point for an exact comparison &middot; click the legend to show/hide curves</span>
   </footer>
 </div>
 <div class="tooltip" id="tooltip"></div>
 
 <script>
-const CONFIG = {"defaultEma":0.0,"showEma":false,"cards":[{"label":"Gestern getestet (v2 expert_only)","color":"#f59e0b","badge":"Vision eingefroren","badgeClass":"pill-old","main":"Loss 0.041 (Ende 4,47 Ep.)","sub":"15.000 Steps &middot; 240.000 Samples &middot; alte v1-Daten (93 Ep.), nur Action-Expert trainiert"},{"label":"Neu: v3 Warm-Start Full-Vision","color":"#a855f7","badge":"Fertig (0,82 Ep.)","badgeClass":"pill-old","main":"Loss 0.038","sub":"6.000 Steps ab v2 &middot; 48.000 Samples &middot; alle 4,14B Params auf Clean108 + Augmentierung"},{"label":"Neu: v4 ab pi05_base Full-Vision","color":"#22c55e","badge":"Stand 12:41 Uhr (l\u00e4uft weiter)","badgeClass":"pill-live","main":"Loss 0.021 (-49% vs v2!)","sub":"Bis 9.150 Steps (2,50 Ep.) dokumentiert &middot; alle 4,14B Params &middot; Checkpoints 3k, 6k, 9k sicher"}],"series":[{"id":"pi_v2","name":"Gestern: v2 (expert_only, Vision frozen, 4.47 Ep.)","short":"Gestern v2","color":"#f59e0b","dashed":true,"points":[{"step":50,"samples":800,"epoch":0.01,"loss":0.341,"grdn":0.772,"lr":1.3e-06},{"step":3000,"samples":48000,"epoch":0.89,"loss":0.057,"grdn":0.353,"lr":2.3e-05},{"step":6000,"samples":96000,"epoch":1.79,"loss":0.048,"grdn":0.379,"lr":1.7e-05},{"step":9000,"samples":144000,"epoch":2.68,"loss":0.044,"grdn":0.343,"lr":1e-05},{"step":12000,"samples":192000,"epoch":3.57,"loss":0.046,"grdn":0.382,"lr":4.7e-06},{"step":14950,"samples":239200,"epoch":4.45,"loss":0.041,"grdn":0.383,"lr":2.5e-06},{"step":15000,"samples":240000,"epoch":4.47,"loss":0.041,"grdn":0.38,"lr":2.5e-06}]},{"id":"pi_v3","name":"Neu: v3 (Warm-Start ab v2, Full-Vision, 0.82 Ep.)","short":"Neu v3","color":"#a855f7","width":2.4,"points":[{"step":25,"samples":200,"epoch":0.003,"loss":0.055,"grdn":0.984,"lr":7e-07},{"step":500,"samples":4000,"epoch":0.07,"loss":0.048,"grdn":0.824,"lr":9.9e-06},{"step":1000,"samples":8000,"epoch":0.14,"loss":0.051,"grdn":0.65,"lr":9.4e-06},{"step":1500,"samples":12000,"epoch":0.2,"loss":0.044,"grdn":0.567,"lr":8.7e-06},{"step":2000,"samples":16000,"epoch":0.27,"loss":0.048,"grdn":0.569,"lr":7.8e-06},{"step":2500,"samples":20000,"epoch":0.34,"loss":0.042,"grdn":0.515,"lr":6.7e-06},{"step":3000,"samples":24000,"epoch":0.41,"loss":0.044,"grdn":0.541,"lr":5.5e-06},{"step":3500,"samples":28000,"epoch":0.48,"loss":0.041,"grdn":0.499,"lr":4.4e-06},{"step":4000,"samples":32000,"epoch":0.55,"loss":0.039,"grdn":0.549,"lr":3.3e-06},{"step":4500,"samples":36000,"epoch":0.61,"loss":0.043,"grdn":0.519,"lr":2.3e-06},{"step":5000,"samples":40000,"epoch":0.68,"loss":0.04,"grdn":0.504,"lr":1.6e-06},{"step":5500,"samples":44000,"epoch":0.75,"loss":0.045,"grdn":0.66,"lr":1.2e-06},{"step":6000,"samples":48000,"epoch":0.82,"loss":0.038,"grdn":0.476,"lr":1e-06}]},{"id":"pi_v4","name":"Neu: v4 (frisch ab Base, Full-Vision, bis 12:41 Uhr)","short":"Neu v4","color":"#22c55e","width":2.8,"points":[{"step":25,"samples":400,"epoch":0.01,"loss":0.326,"grdn":5.438,"lr":7e-07},{"step":300,"samples":4800,"epoch":0.08,"loss":0.088,"grdn":1.024,"lr":1.4e-05},{"step":325,"samples":5200,"epoch":0.09,"loss":0.083,"grdn":1.042,"lr":1.6e-05},{"step":350,"samples":5600,"epoch":0.1,"loss":0.076,"grdn":0.877,"lr":1.7e-05},{"step":700,"samples":11200,"epoch":0.19,"loss":0.058,"grdn":0.544,"lr":2.5e-05},{"step":750,"samples":12000,"epoch":0.2,"loss":0.056,"grdn":0.513,"lr":2.5e-05},{"step":1000,"samples":16000,"epoch":0.27,"loss":0.057,"grdn":0.508,"lr":2.5e-05},{"step":2000,"samples":32000,"epoch":0.55,"loss":0.047,"grdn":0.401,"lr":2.4e-05},{"step":3000,"samples":48000,"epoch":0.82,"loss":0.043,"grdn":0.378,"lr":2.4e-05},{"step":4000,"samples":64000,"epoch":1.09,"loss":0.033,"grdn":0.358,"lr":2.2e-05},{"step":5000,"samples":80000,"epoch":1.37,"loss":0.034,"grdn":0.35,"lr":2.1e-05},{"step":6000,"samples":96000,"epoch":1.64,"loss":0.029,"grdn":0.369,"lr":1.9e-05},{"step":7000,"samples":112000,"epoch":1.91,"loss":0.025,"grdn":0.358,"lr":1.8e-05},{"step":8000,"samples":128000,"epoch":2.19,"loss":0.024,"grdn":0.349,"lr":1.6e-05},{"step":8625,"samples":138000,"epoch":2.36,"loss":0.023,"grdn":0.353,"lr":1.5e-05},{"step":8675,"samples":138800,"epoch":2.37,"loss":0.021,"grdn":0.34,"lr":1.4e-05},{"step":9025,"samples":144400,"epoch":2.47,"loss":0.024,"grdn":0.356,"lr":1.4e-05},{"step":9075,"samples":145200,"epoch":2.48,"loss":0.021,"grdn":0.334,"lr":1.4e-05},{"step":9100,"samples":145600,"epoch":2.49,"loss":0.022,"grdn":0.371,"lr":1.4e-05},{"step":9125,"samples":146000,"epoch":2.5,"loss":0.021,"grdn":0.353,"lr":1.3e-05},{"step":9150,"samples":146400,"epoch":2.5,"loss":0.023,"grdn":0.33,"lr":1.3e-05}]}],"markers":[{"epoch":0.82,"samples":48000,"step":3000,"label":"v4 Ckpt 3k / Ende v3","color":"#a855f7"},{"epoch":1.64,"samples":96000,"step":6000,"label":"v4 Ckpt 6k","color":"#22c55e"},{"epoch":2.46,"samples":144000,"step":9000,"label":"v4 Ckpt 9k","color":"#22c55e"}],"charts":[{"metric":"loss","title":"Training Loss (Pi0.5 Flow-Matching Action Loss)","desc":"Tipp: Oben auf 'Log' schalten, um den Unterschied 0.041 vs. 0.021 noch klarer zu sehen","wide":true,"noSmooth":true},{"metric":"grdn","title":"Gradient Norm","desc":"Stabilit\u00e4t der Updates","wide":false,"noSmooth":true},{"metric":"lr","title":"Learning Rate","desc":"Cosine-Decay-Schedule","wide":false,"noSmooth":true}]};
+const CONFIG = {"defaultEma":0.0,"showEma":false,"cards":[{"label":"Tested yesterday (v2 expert_only)","color":"#f59e0b","badge":"Vision frozen","badgeClass":"pill-old","main":"Loss 0.041 (end 4.47 ep.)","sub":"15,000 steps &middot; 240,000 samples &middot; old v1 data (93 ep.), only the action expert trained"},{"label":"New: v3 warm start full vision","color":"#a855f7","badge":"Done (0.82 ep.)","badgeClass":"pill-old","main":"Loss 0.038","sub":"6,000 steps from v2 &middot; 48,000 samples &middot; all 4.14B params on Clean108 + augmentation"},{"label":"New: v4 from pi05_base full vision","color":"#22c55e","badge":"As of 12:41 (still running)","badgeClass":"pill-live","main":"Loss 0.021 (-49% vs v2!)","sub":"Documented up to 9,150 steps (2.50 ep.) &middot; all 4.14B params &middot; checkpoints 3k, 6k, 9k saved"}],"series":[{"id":"pi_v2","name":"Yesterday: v2 (expert_only, vision frozen, 4.47 ep.)","short":"Yesterday v2","color":"#f59e0b","dashed":true,"points":[{"step":50,"samples":800,"epoch":0.01,"loss":0.341,"grdn":0.772,"lr":1.3e-06},{"step":3000,"samples":48000,"epoch":0.89,"loss":0.057,"grdn":0.353,"lr":2.3e-05},{"step":6000,"samples":96000,"epoch":1.79,"loss":0.048,"grdn":0.379,"lr":1.7e-05},{"step":9000,"samples":144000,"epoch":2.68,"loss":0.044,"grdn":0.343,"lr":1e-05},{"step":12000,"samples":192000,"epoch":3.57,"loss":0.046,"grdn":0.382,"lr":4.7e-06},{"step":14950,"samples":239200,"epoch":4.45,"loss":0.041,"grdn":0.383,"lr":2.5e-06},{"step":15000,"samples":240000,"epoch":4.47,"loss":0.041,"grdn":0.38,"lr":2.5e-06}]},{"id":"pi_v3","name":"New: v3 (warm start from v2, full vision, 0.82 ep.)","short":"New v3","color":"#a855f7","width":2.4,"points":[{"step":25,"samples":200,"epoch":0.003,"loss":0.055,"grdn":0.984,"lr":7e-07},{"step":500,"samples":4000,"epoch":0.07,"loss":0.048,"grdn":0.824,"lr":9.9e-06},{"step":1000,"samples":8000,"epoch":0.14,"loss":0.051,"grdn":0.65,"lr":9.4e-06},{"step":1500,"samples":12000,"epoch":0.2,"loss":0.044,"grdn":0.567,"lr":8.7e-06},{"step":2000,"samples":16000,"epoch":0.27,"loss":0.048,"grdn":0.569,"lr":7.8e-06},{"step":2500,"samples":20000,"epoch":0.34,"loss":0.042,"grdn":0.515,"lr":6.7e-06},{"step":3000,"samples":24000,"epoch":0.41,"loss":0.044,"grdn":0.541,"lr":5.5e-06},{"step":3500,"samples":28000,"epoch":0.48,"loss":0.041,"grdn":0.499,"lr":4.4e-06},{"step":4000,"samples":32000,"epoch":0.55,"loss":0.039,"grdn":0.549,"lr":3.3e-06},{"step":4500,"samples":36000,"epoch":0.61,"loss":0.043,"grdn":0.519,"lr":2.3e-06},{"step":5000,"samples":40000,"epoch":0.68,"loss":0.04,"grdn":0.504,"lr":1.6e-06},{"step":5500,"samples":44000,"epoch":0.75,"loss":0.045,"grdn":0.66,"lr":1.2e-06},{"step":6000,"samples":48000,"epoch":0.82,"loss":0.038,"grdn":0.476,"lr":1e-06}]},{"id":"pi_v4","name":"New: v4 (fresh from base, full vision, up to 12:41)","short":"New v4","color":"#22c55e","width":2.8,"points":[{"step":25,"samples":400,"epoch":0.01,"loss":0.326,"grdn":5.438,"lr":7e-07},{"step":300,"samples":4800,"epoch":0.08,"loss":0.088,"grdn":1.024,"lr":1.4e-05},{"step":325,"samples":5200,"epoch":0.09,"loss":0.083,"grdn":1.042,"lr":1.6e-05},{"step":350,"samples":5600,"epoch":0.1,"loss":0.076,"grdn":0.877,"lr":1.7e-05},{"step":700,"samples":11200,"epoch":0.19,"loss":0.058,"grdn":0.544,"lr":2.5e-05},{"step":750,"samples":12000,"epoch":0.2,"loss":0.056,"grdn":0.513,"lr":2.5e-05},{"step":1000,"samples":16000,"epoch":0.27,"loss":0.057,"grdn":0.508,"lr":2.5e-05},{"step":2000,"samples":32000,"epoch":0.55,"loss":0.047,"grdn":0.401,"lr":2.4e-05},{"step":3000,"samples":48000,"epoch":0.82,"loss":0.043,"grdn":0.378,"lr":2.4e-05},{"step":4000,"samples":64000,"epoch":1.09,"loss":0.033,"grdn":0.358,"lr":2.2e-05},{"step":5000,"samples":80000,"epoch":1.37,"loss":0.034,"grdn":0.35,"lr":2.1e-05},{"step":6000,"samples":96000,"epoch":1.64,"loss":0.029,"grdn":0.369,"lr":1.9e-05},{"step":7000,"samples":112000,"epoch":1.91,"loss":0.025,"grdn":0.358,"lr":1.8e-05},{"step":8000,"samples":128000,"epoch":2.19,"loss":0.024,"grdn":0.349,"lr":1.6e-05},{"step":8625,"samples":138000,"epoch":2.36,"loss":0.023,"grdn":0.353,"lr":1.5e-05},{"step":8675,"samples":138800,"epoch":2.37,"loss":0.021,"grdn":0.34,"lr":1.4e-05},{"step":9025,"samples":144400,"epoch":2.47,"loss":0.024,"grdn":0.356,"lr":1.4e-05},{"step":9075,"samples":145200,"epoch":2.48,"loss":0.021,"grdn":0.334,"lr":1.4e-05},{"step":9100,"samples":145600,"epoch":2.49,"loss":0.022,"grdn":0.371,"lr":1.4e-05},{"step":9125,"samples":146000,"epoch":2.5,"loss":0.021,"grdn":0.353,"lr":1.3e-05},{"step":9150,"samples":146400,"epoch":2.5,"loss":0.023,"grdn":0.33,"lr":1.3e-05}]}],"markers":[{"epoch":0.82,"samples":48000,"step":3000,"label":"v4 ckpt 3k / end of v3","color":"#a855f7"},{"epoch":1.64,"samples":96000,"step":6000,"label":"v4 ckpt 6k","color":"#22c55e"},{"epoch":2.46,"samples":144000,"step":9000,"label":"v4 ckpt 9k","color":"#22c55e"}],"charts":[{"metric":"loss","title":"Training Loss (Pi0.5 Flow-Matching Action Loss)","desc":"Tip: switch to 'Log' at the top to see the 0.041 vs. 0.021 difference even more clearly","wide":true,"noSmooth":true},{"metric":"grdn","title":"Gradient Norm","desc":"Stability of the updates","wide":false,"noSmooth":true},{"metric":"lr","title":"Learning Rate","desc":"Cosine decay schedule","wide":false,"noSmooth":true}]};
 
 let state = {
   xKey: "epoch",
@@ -552,7 +552,7 @@ function handleHover(e, ch, cv) {
     return;
   }
   const xTitle = state.xKey === "epoch"
-    ? `${xVal.toFixed(2)} Epochen`
+    ? `${xVal.toFixed(2)} epochs`
     : state.xKey === "samples"
       ? `${fmtCompact(xVal)} Samples`
       : `Step ${Math.round(xVal)}`;

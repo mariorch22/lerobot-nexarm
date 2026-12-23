@@ -1,129 +1,129 @@
-# NexArm-Portierung: Befund, Plan und offene Fragen
+# NexArm port: findings, plan and open questions
 
-Stand: 12.11.2026, nach Freigabe der Antworten Q1–Q8: Plugin, Kalibrierung,
-Beispiele und Tests sind umgesetzt. Der Quellenvergleich aus dem ersten
-Dokumentationsschritt bleibt erhalten. Installation und Tests erfolgen ausschließlich
-in `lerobot-nexarm`; es werden keine echten Serial-Ports oder Kameras geöffnet.
-Die frühere Beschränkung auf diese eine Datei wurde durch den Umsetzungsauftrag aufgehoben.
+Status: 2026-11-12, after the answers to Q1–Q8 were approved: plugin, calibration,
+examples and tests are implemented. The source comparison from the first
+documentation step is kept. Installation and tests take place exclusively
+in `lerobot-nexarm`; no real serial ports or cameras are opened.
+The earlier restriction to this single file was lifted by the implementation assignment.
 
-## 1. Auftrag und kurzer Plan
+## 1. Assignment and short plan
 
-Ziel des späteren Pakets sind `nexarm_follower`, `nexarm_leader` und ein eigener
-CommProtocol-Treiber neben unverändertem Upstream-LeRobot. F3A-Training, Policy-Server,
-Perception und RL bleiben außerhalb dieses Meilensteins.
+The goal of the later package is `nexarm_follower`, `nexarm_leader` and a separate
+CommProtocol driver next to unmodified upstream LeRobot. F3A training, policy server,
+perception and RL remain outside this milestone.
 
-1. **Quellen sichern und vergleichen:** Herstellerfassung als Grundlage verwenden;
-   Unterschiede zur früher verwendeten Kopie und Hardwarekonflikte dokumentieren.
-   Ergebnis dieses Schritts: Abschnitte 2–6 dieser Datei.
-2. **Blockierende Fragen klären:** insbesondere Vorzeichen im Gradmodus,
-   Kalibrierungskoordinaten beim Leader-Mapping und Drehmomentverhalten.
-   Die betroffenen Teile bis zur Klärung nicht implementieren.
-3. **Paket und Discovery vorbereiten:** Python 3.12, `uv`, eigener Namespace,
-   importierbares Plugin mit beiden Config-Registrierungen; keine Upstream-Patches.
-   LeRobot als Git-Abhängigkeit exakt auf
-   `2f05d8f64d62a865c368a9fdf0ba3d8423e28035` pinnen; optionales Extra `cloud`
-   mit `lerobot[flux3]` an genau demselben Commit.
-4. **Treiber und Geräte portieren:** Protokollverhalten erhalten; anschließend
-   validierte Kalibrierung und Rohwert-Konvertierung in Robot/Teleoperator ergänzen.
-   Features, Kameras und Standard-Prozessoren mit dem gepinnten API verbinden.
-5. **Ohne Hardware prüfen:** feste Frame-Testvektoren, Mapping, Konvertierung,
-   Kalibrierungsdateien, gemockte Serial-Lebenszyklen und Discovery nach Installation.
-   Abschließender Pakettest ist `uv run pytest`.
-6. **Beispiele und README vervollständigen:** aktuelle CLI-Schemata, Windows-Ports,
-   Kameras, Kalibrierung/Vorzeichen, Troubleshooting und kontrolliertes Bump-Verfahren.
-   Danach übernehmen Menschen die Hardwareabnahme in der vorgegebenen Reihenfolge.
+1. **Secure and compare sources:** use the vendor version as the basis;
+   document differences from the previously used copy and hardware conflicts.
+   Result of this step: sections 2–6 of this file.
+2. **Resolve blocking questions:** in particular the sign in degree mode,
+   calibration coordinates in the leader mapping and torque behavior.
+   Do not implement the affected parts until they are resolved.
+3. **Prepare package and discovery:** Python 3.12, `uv`, own namespace,
+   importable plugin with both config registrations; no upstream patches.
+   Pin LeRobot as a git dependency exactly to
+   `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`; optional extra `cloud`
+   with `lerobot[flux3]` at exactly the same commit.
+4. **Port driver and devices:** preserve protocol behavior; then
+   add validated calibration and raw value conversion in robot/teleoperator.
+   Connect features, cameras and default processors to the pinned API.
+5. **Check without hardware:** fixed frame test vectors, mapping, conversion,
+   calibration files, mocked serial lifecycles and discovery after installation.
+   The final package test is `uv run pytest`.
+6. **Complete examples and README:** current CLI schemas, Windows ports,
+   cameras, calibration/signs, troubleshooting and a controlled bump procedure.
+   After that, humans take over the hardware acceptance test in the prescribed order.
 
-## 2. Quellenstand und Vergleichsmethode
+## 2. Source state and comparison method
 
-Alle folgenden Pfade sind relativ zu `C:\Users\mario\robot`:
+All following paths are relative to `C:\Users\mario\robot`:
 
 - **U:** `lerobot/`, HEAD = `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`.
-  Der verlangte Pin ist vorhanden, einschließlich `src/lerobot/policies/flux3/`.
-  Ein gezielter Git-Diff gegen HEAD zeigte keine Änderungen an den untersuchten
-  SO-Follower-/SO-Leader-Dateien, Motor-Dateien, Basisklassen, `import_utils.py`,
-  `integrate_hardware.mdx` und `pyproject.toml`.
+  The required pin is present, including `src/lerobot/policies/flux3/`.
+  A targeted git diff against HEAD showed no changes to the examined
+  SO follower/SO leader files, motor files, base classes, `import_utils.py`,
+  `integrate_hardware.mdx` and `pyproject.toml`.
 - **H:** `hiwonder-fork/`, HEAD = `e99c55af4bd0c1fffa732cb3b39cef9a4323ba79`.
-  Maßgeblich ist die vorhandene Arbeitskopie: NexArm-Dateien sind dort ungetrackt,
-  Integration und weitere Dateien weisen bereits Änderungen auf. Der HEAD allein
-  beschreibt daher die NexArm-Quelle nicht vollständig. Nichts daran verändert.
-- **O:** `old/finsh/`, die frühere Herstellerkopie. `git rev-parse HEAD` liefert dort
-  keinen gültigen Commit; der Vergleich bezieht sich auf die vorhandenen Dateien.
-- `old/lerobot/` ist laut `old/README.md` nur eine separate Upstream-Referenz,
-  nicht die früher installierte Herstellerfassung. Die Suche in dessen `src/` und
-  `examples/` fand keine NexArm-Integration.
-- Ziel ist das bereits vorhandene Repo `lerobot-nexarm/`; kein zweites Repo anlegen.
-  Zu Beginn enthält es nur die unveränderte `README.md` mit dem Projektnamen.
+  The existing working copy is authoritative: NexArm files are untracked there,
+  the integration and other files already show modifications. HEAD alone
+  therefore does not fully describe the NexArm source. Nothing in it was changed.
+- **O:** `old/finsh/`, the earlier vendor copy. `git rev-parse HEAD` returns
+  no valid commit there; the comparison refers to the existing files.
+- According to `old/README.md`, `old/lerobot/` is only a separate upstream reference,
+  not the previously installed vendor version. The search in its `src/` and
+  `examples/` found no NexArm integration.
+- The target is the already existing repo `lerobot-nexarm/`; do not create a second repo.
+  At the start it contains only the unmodified `README.md` with the project name.
 
-Die drei NexArm-Verzeichnisse und `examples/nexarm/` wurden rekursiv über die
-Vereinigung beider Dateilisten verglichen. SHA-256 verifiziert Bytegleichheit;
-abweichende Textdateien wurden zusätzlich per `git diff --no-index` geprüft.
-NexArm-README, Tests und die unten genannten Integrationsdateien wurden ebenfalls
-verglichen. Generierte Bytecode-Dateien sind separat aufgeführt.
-`old/archive/` und alte Umgebungen wurden nicht als Implementierungsquelle verwendet.
+The three NexArm directories and `examples/nexarm/` were compared recursively over the
+union of both file lists. SHA-256 verifies byte equality;
+differing text files were additionally checked with `git diff --no-index`.
+The NexArm README, tests and the integration files named below were also
+compared. Generated bytecode files are listed separately.
+`old/archive/` and old environments were not used as an implementation source.
 
-## 3. Vollständiger Vergleich H gegen O im NexArm-Umfang
+## 3. Complete comparison of H against O within the NexArm scope
 
-### 3.1 Identische Quellen
+### 3.1 Identical sources
 
-Für folgende Dateien besteht Bytegleichheit zwischen H und O:
+The following files are byte-identical between H and O:
 
-| Relativer Pfad in beiden Herstellerkopien | Befund |
+| Relative path in both vendor copies | Finding |
 | --- | --- |
-| `src/lerobot/motors/nexarm/__init__.py` | Identisch |
-| `src/lerobot/motors/nexarm/nexarm.py` | Identisch; auch Frames, Checksummen, Mapping und Timing |
-| `src/lerobot/robots/nexarm_follower/__init__.py` | Identisch |
-| `src/lerobot/robots/nexarm_follower/config_nexarm_follower.py` | Identisch |
-| `src/lerobot/robots/nexarm_follower/nexarm_follower.py` | Identisch |
-| `src/lerobot/robots/nexarm_follower/nexarm.md` | Identisch |
-| `src/lerobot/teleoperators/nexarm_leader/__init__.py` | Identisch |
-| `src/lerobot/teleoperators/nexarm_leader/config_nexarm_leader.py` | Identisch |
-| `src/lerobot/teleoperators/nexarm_leader/nexarm_leader.py` | Identisch |
-| `examples/nexarm/inference.yaml` | Identisch |
-| `examples/nexarm/train.yaml` | Identisch; Training bleibt außerhalb des Auftrags |
-| `README_NEXARM.md` | Identisch |
-| `tests/motors/test_nexarm.py` | Identisch |
-| `tests/robots/test_nexarm_follower.py` | Identisch |
-| `pyproject.toml` | Identisch; enthält Hersteller-Extra `nexarm` |
-| `src/lerobot/robots/utils.py` | Identisch; expliziter NexArm-Factory-Zweig |
-| `src/lerobot/teleoperators/utils.py` | Identisch; expliziter NexArm-Factory-Zweig |
-| `src/lerobot/scripts/lerobot_{calibrate,find_joint_limits,record,replay,rollout,teleoperate}.py` | Alle sechs Dateien jeweils identisch; enthalten direkte NexArm-Imports |
+| `src/lerobot/motors/nexarm/__init__.py` | Identical |
+| `src/lerobot/motors/nexarm/nexarm.py` | Identical; including frames, checksums, mapping and timing |
+| `src/lerobot/robots/nexarm_follower/__init__.py` | Identical |
+| `src/lerobot/robots/nexarm_follower/config_nexarm_follower.py` | Identical |
+| `src/lerobot/robots/nexarm_follower/nexarm_follower.py` | Identical |
+| `src/lerobot/robots/nexarm_follower/nexarm.md` | Identical |
+| `src/lerobot/teleoperators/nexarm_leader/__init__.py` | Identical |
+| `src/lerobot/teleoperators/nexarm_leader/config_nexarm_leader.py` | Identical |
+| `src/lerobot/teleoperators/nexarm_leader/nexarm_leader.py` | Identical |
+| `examples/nexarm/inference.yaml` | Identical |
+| `examples/nexarm/train.yaml` | Identical; training remains outside the assignment |
+| `README_NEXARM.md` | Identical |
+| `tests/motors/test_nexarm.py` | Identical |
+| `tests/robots/test_nexarm_follower.py` | Identical |
+| `pyproject.toml` | Identical; contains vendor extra `nexarm` |
+| `src/lerobot/robots/utils.py` | Identical; explicit NexArm factory branch |
+| `src/lerobot/teleoperators/utils.py` | Identical; explicit NexArm factory branch |
+| `src/lerobot/scripts/lerobot_{calibrate,find_joint_limits,record,replay,rollout,teleoperate}.py` | All six files identical in each case; contain direct NexArm imports |
 
-Es gibt in den verglichenen Quell-/Beispielverzeichnissen keine nur einseitig
-vorhandenen Dateien. Insbesondere wurde keine abweichende Protokollimplementierung
-in O gefunden. Die Bezeichnung „bekannt gelaufen“ ist kein neuer Hardwaretest und
-bestätigt nicht automatisch jede Konfiguration oder jeden alten Test.
+There are no files present on only one side in the compared source/example
+directories. In particular, no differing protocol implementation
+was found in O. The label "known to have run" is not a new hardware test and
+does not automatically confirm every configuration or every old test.
 
-### 3.2 Sämtliche Unterschiede in `examples/nexarm/`
+### 3.2 All differences in `examples/nexarm/`
 
-| Datei / Feld | H | O | Einordnung |
+| File / field | H | O | Classification |
 | --- | --- | --- | --- |
-| `teleoperate.yaml`: Kopfkommentare | Titel, Aufrufbeispiel vorhanden | Entfernt | Dokumentation |
-| `teleoperate.yaml`: `robot.port` | `COM19` plus Plattformkommentare | `COM9`, ohne Kommentare | Gerätezuteilung offen, siehe Q8 |
-| `teleoperate.yaml`: `teleop.port` | `COM18` plus Plattformkommentare | `COM10`, ohne Kommentare | Gerätezuteilung offen, siehe Q8 |
-| `teleoperate.yaml`: beide Kameras `fourcc` | Nicht gesetzt | Jeweils `"MJPG"` | Geändertes Aufnahmeformat, siehe Q8 |
-| `teleoperate.yaml`: `display_data` | `false` | `true` | Lokale Visualisierung |
-| `teleoperate.yaml`: Dateiende | Abschließender Zeilenumbruch | Kein abschließender Zeilenumbruch | Rein textuell |
-| `record.yaml`: Kopfkommentare | Titel, Aufrufbeispiel vorhanden | Entfernt | Dokumentation |
-| `record.yaml`: `robot.port` | `COM19` plus Plattformkommentare | `COM9`, ohne Kommentare | Gerätezuteilung offen, siehe Q8 |
-| `record.yaml`: `teleop.port` | `COM18` plus Plattformkommentare | `COM10`, ohne Kommentare | Gerätezuteilung offen, siehe Q8 |
-| `record.yaml`: beide Kameras `fourcc` | Nicht gesetzt | Jeweils `"MJPG"` | Geändertes Aufnahmeformat, siehe Q8 |
-| `record.yaml`: `dataset.repo_id` | `local/nexarm_pick` | `local/nexarm_test` | Lokales Aufnahmeziel |
-| `record.yaml`: `dataset.single_task` | `pick up the object` | `Put the cube into the bowl` | Aufgabentext |
-| `record.yaml`: `dataset.num_episodes` | `50` | `3` | Aufnahmeparameter |
-| `record.yaml`: `dataset.episode_time_s` | `10` | `20` | Aufnahmeparameter |
-| `record.yaml`: `dataset.reset_time_s` | `10` | `15` | Aufnahmeparameter |
-| `record.yaml`: Leerraum | Eine Leerzeile vor `teleop` | Zwei Leerzeilen | Rein textuell |
-| `record.yaml`: Dateiende | Abschließender Zeilenumbruch | Kein abschließender Zeilenumbruch | Rein textuell |
+| `teleoperate.yaml`: header comments | Title, invocation example present | Removed | Documentation |
+| `teleoperate.yaml`: `robot.port` | `COM19` plus platform comments | `COM9`, without comments | Device assignment open, see Q8 |
+| `teleoperate.yaml`: `teleop.port` | `COM18` plus platform comments | `COM10`, without comments | Device assignment open, see Q8 |
+| `teleoperate.yaml`: both cameras `fourcc` | Not set | `"MJPG"` each | Changed capture format, see Q8 |
+| `teleoperate.yaml`: `display_data` | `false` | `true` | Local visualization |
+| `teleoperate.yaml`: end of file | Trailing newline | No trailing newline | Purely textual |
+| `record.yaml`: header comments | Title, invocation example present | Removed | Documentation |
+| `record.yaml`: `robot.port` | `COM19` plus platform comments | `COM9`, without comments | Device assignment open, see Q8 |
+| `record.yaml`: `teleop.port` | `COM18` plus platform comments | `COM10`, without comments | Device assignment open, see Q8 |
+| `record.yaml`: both cameras `fourcc` | Not set | `"MJPG"` each | Changed capture format, see Q8 |
+| `record.yaml`: `dataset.repo_id` | `local/nexarm_pick` | `local/nexarm_test` | Local recording target |
+| `record.yaml`: `dataset.single_task` | `pick up the object` | `Put the cube into the bowl` | Task text |
+| `record.yaml`: `dataset.num_episodes` | `50` | `3` | Recording parameter |
+| `record.yaml`: `dataset.episode_time_s` | `10` | `20` | Recording parameter |
+| `record.yaml`: `dataset.reset_time_s` | `10` | `15` | Recording parameter |
+| `record.yaml`: whitespace | One blank line before `teleop` | Two blank lines | Purely textual |
+| `record.yaml`: end of file | Trailing newline | No trailing newline | Purely textual |
 
-Unverändert sind jeweils 1 Mbps, `front` auf Index 1, `wrist` auf Index 2,
-640×480 und 30 fps. Bei Recording bleiben `video: true`, `push_to_hub: false`,
-`display_data: false` und `play_sounds: true` gleich; Teleoperation bleibt bei 30 fps.
-Die spätere Übernahme von MJPG wurde in Q8 ausdrücklich freigegeben;
-Ports und Indizes bleiben kommentierte Platzhalter.
+Unchanged in each case are 1 Mbps, `front` at index 1, `wrist` at index 2,
+640×480 and 30 fps. For recording, `video: true`, `push_to_hub: false`,
+`display_data: false` and `play_sounds: true` stay the same; teleoperation stays at 30 fps.
+The later adoption of MJPG was explicitly approved in Q8;
+ports and indices remain commented placeholders.
 
-### 3.3 Generierte Dateien
+### 3.3 Generated files
 
-Die folgenden acht Dateien existieren auf beiden Seiten und unterscheiden sich binär:
+The following eight files exist on both sides and differ in binary content:
 
 - `src/lerobot/motors/nexarm/__pycache__/__init__.cpython-312.pyc`
 - `src/lerobot/motors/nexarm/__pycache__/nexarm.cpython-312.pyc`
@@ -134,398 +134,397 @@ Die folgenden acht Dateien existieren auf beiden Seiten und unterscheiden sich b
 - `src/lerobot/teleoperators/nexarm_leader/__pycache__/config_nexarm_leader.cpython-312.pyc`
 - `src/lerobot/teleoperators/nexarm_leader/__pycache__/nexarm_leader.cpython-312.pyc`
 
-Bytecode ist keine zusätzliche Quellcodefassung und wird weder kopiert noch ausgeführt.
-Die binären Abweichungen wurden nicht als Beleg für andere Hardwarelogik interpretiert.
+Bytecode is not an additional source code version and is neither copied nor executed.
+The binary differences were not interpreted as evidence of different hardware logic.
 
-### 3.4 Zusätzliche NexArm-Hinweise aus `old/`
+### 3.4 Additional NexArm hints from `old/`
 
-- `old/teleoperate_no_cameras.yaml`: Follower `COM4`, Leader `COM3`, beide 1 Mbps,
-  `cameras: {}`, `display_data: false`, 30 fps. Das ist ein dritter Port-Satz neben
-  H und O, keine bestätigte aktuelle Zuteilung.
-- `old/README.md` und `old/pyproject.toml`: früheres Python-3.12-/uv-Projekt mit
-  editierbarem `finsh`, Extra `lerobot[nexarm]`, CPU-Torch `2.10.0` und
-  Torchvision `0.25.0`. Diese alten Torch-Pins werden nicht zum neuen Paketvertrag.
-  Beide LeRobot-Fassungen teilen den Importnamen `lerobot`; der Fork darf nicht
-  zusätzlich zum gepinnten Upstream in derselben neuen Umgebung installiert werden.
-- `old/README.md` sagt ausdrücklich, dass bei der damaligen Einrichtung
-  Teleoperation, Replay und Rollout nicht gestartet wurden. Daraus folgt kein
-  belegter erfolgreicher Bewegungsversuch mit einem bestimmten YAML.
-- `old/outputs/` enthält Kamerabilder `opencv_0.png`, `opencv_1.png`, `opencv_2.png`
+- `old/teleoperate_no_cameras.yaml`: follower `COM4`, leader `COM3`, both 1 Mbps,
+  `cameras: {}`, `display_data: false`, 30 fps. This is a third port set next to
+  H and O, not a confirmed current assignment.
+- `old/README.md` and `old/pyproject.toml`: earlier Python 3.12/uv project with
+  editable `finsh`, extra `lerobot[nexarm]`, CPU torch `2.10.0` and
+  torchvision `0.25.0`. These old torch pins do not become part of the new package contract.
+  Both LeRobot versions share the import name `lerobot`; the fork must not be
+  installed in addition to the pinned upstream in the same new environment.
+- `old/README.md` states explicitly that teleoperation, replay and rollout were not
+  started during the setup at that time. This does not imply any
+  documented successful motion attempt with a particular YAML.
+- `old/outputs/` contains camera images `opencv_0.png`, `opencv_1.png`, `opencv_2.png`
   in `captured_images`, `camera_check`, `camera_check_dshow`,
-  `camera_check_release` und `camera_check_sequential`; unter
-  `camera_check_sequential_repeat` liegt nur `opencv_0.png`.
-  Das belegt vorhandene Aufnahme-Artefakte, keine aktuelle Zuordnung zu `front`
-  oder `wrist` und keinen bestimmten zuverlässigen Backend-/FPS-Betrieb.
-- `old/test_image_loading.py` prüft Bilddateiladen und Dateifreigabe; es liefert
-  keine NexArm-Protokollparameter. Kein experimenteller Code wird übernommen.
+  `camera_check_release` and `camera_check_sequential`; under
+  `camera_check_sequential_repeat` there is only `opencv_0.png`.
+  This documents existing capture artifacts, not a current assignment to `front`
+  or `wrist`, and not a particular reliable backend/FPS operation.
+- `old/test_image_loading.py` checks image file loading and file release; it provides
+  no NexArm protocol parameters. No experimental code is adopted.
 
-## 4. API-Unterschiede und geplante Behandlung
+## 4. API differences and planned handling
 
-| Thema | Herstellerfassung H | Gepinnter Upstream U / geplanter Umgang |
+| Topic | Vendor version H | Pinned upstream U / planned handling |
 | --- | --- | --- |
-| Basisklassen | `Robot` / `Teleoperator`, gleiche wesentliche abstrakte Gerätemethoden | Weiter direkt davon ableiten. Externe absolute Imports statt relativer Imports innerhalb des Upstream-Paketbaums. `config_class` und `name` bleiben gesetzt. |
-| Typen | Basisklassen importieren `lerobot.types` | Aktuell `lerobot.lerobot_types` für `RobotAction` / `RobotObservation`. Dict-basierte Schnittstelle bleibt. |
-| Config-Registrierung | Dataclasses mit `RobotConfig.register_subclass` bzw. `TeleoperatorConfig.register_subclass` | Mechanismus und Basiskonfiguration (`id`, `calibration_dir`) sind gleich. Namen `nexarm_follower` / `nexarm_leader` beibehalten, Registrierung durch Plugin-Import auslösen. |
-| Factory / Discovery | NexArm-Verzweigungen in Factories und Imports in CLI-Dateien | Unveränderte Upstream-Factories nutzen `make_device_from_device_class`. Installiertes Plugin muss vor dem Parsen registriert werden; Details unten. |
-| Motorbus | Eigenständiger `NexArmMotorsBus`, keine Ableitung vom generischen Motorbus | Eigenständig lassen. SO verwendet inzwischen `SerialMotorsBus` / rustypot für STS3215; das ist kein Treiber für die NexArm-Bridge. Keine STS3215-Register-, PID-, Mode- oder Motor-Setup-Kommandos übernehmen. |
-| Kalibrierungsformat | `MotorCalibration`: `id`, `drive_mode`, `homing_offset`, `range_min`, `range_max` | Dieselben fünf Felder bestehen weiter. JSON pro Gerät/ID und Standardpfade übernehmen; validierte Bereiche und Richtung statt alter Platzhalter. Q1, Q2 und Q4 klären. |
-| Kalibrierungsablauf | `calibrate()` schreibt für alle Achsen pauschal `0..4095`, Offset `2048`, `drive_mode=0`; Werte werden für I/O nicht benutzt | SO zeichnet Bereiche auf, setzt Homing und schreibt Motorkalibrierung. NexArm braucht manuelles Bewegen mit torque off und CMD 96, Speicherung im Host und Software-Konvertierung; die Bridge bietet keine dokumentierten Registerbefehle für Homing. |
-| Datei wiederverwenden | Alte Basisklassen laden JSON; NexArm akzeptiert schon irgendeinen nichtleeren Inhalt oder Dateiexistenz | Upstream hat zusätzlich `_keep_calibration_file(bus)`, das `disable_torque()` und `write_calibration()` aufruft. Nicht blind auf NexArm anwenden. Eigenen Wiederverwendungsdialog mit Inhaltsprüfung planen; keine erfundenen Firmware-Schreiboperationen. |
-| Kalibrierungsverzeichnis | Robot legt Verzeichnis im Konstruktor an | U-Robot erst beim Speichern; Teleoperator weiterhin im Konstruktor. Standardpfad und Schreibverhalten berücksichtigen, Tests auf temporäre Verzeichnisse begrenzen. |
-| Einheiten | NexArm gibt Rohpositionen als `float` aus und akzeptiert rohe Zielwerte | SO verwendet Grad bzw. Prozent-/Bereichswerte. Konvertierung muss vor Rückgabe an LeRobot und vor Serial-Schreiben innerhalb der Geräte erfolgen, nicht erst in der Policy. Siehe Abschnitt 5. |
-| Motor-Features | Sechs `<joint>.pos: float` in fester Reihenfolge | Gleiche Keys, IDs und Reihenfolge; ab jetzt Werte in SO-Einheiten. Features müssen ohne Verbindung verfügbar sein. |
-| Kameras | Konfigurierbare Namen; RGB-Shape `(height, width, 3)`; `read_latest()`, bei Timeout `async_read(timeout_ms=2000)` | Beide Lese-APIs existieren am Pin. Bestehenden Windows-Fallback erhalten. SO kann zusätzlich optionale Depth-Features; für unsere zwei OpenCV-RGB-Kameras ist keine Depth-Erweiterung nötig. |
-| Feedback des Leaders | `feedback_features={}`, `send_feedback()` ohne Wirkung | SOLeader kann Positionen zurückgeschrieben bekommen. Für NexArm keine neue aktive Leader-Ansteuerung ergänzen; leere Feedback-Fähigkeiten beibehalten. |
-| Prozessoren | Teleoperate/Record verwenden bereits `make_default_processors()` | U verwendet weiterhin drei Identity-Pipelines für Teleop-Aktion, Robot-Aktion und Beobachtung. Kein zusätzliches NexArm-Normalisierungs-Plugin und keine doppelte Konvertierung. Policy-Prozessoren bleiben für ihre eigenen Statistiken zuständig. |
-| `send_action()` | CMD 97, danach CMD 96; Rückgabe gemessener Positionen, bei Timeout gesendete Ziele | SO gibt angewendete Zielwerte zurück. U-Recording speichert die Rückgabe als Aktion. Rückgabe, Readback und deren Timing nicht stillschweigend ändern; Q6. |
-| Lifecycle | Idempotente NexArm-Verbindungen; Leader torque off; Follower Bridge an/aus, torque on beim Konfigurieren | SO verwendet Verbindungs-Dekoratoren. Schnittstellen kompatibel machen, aber bestehende NexArm-Befehlsfolgen und Torque-Defaults nicht allein zum Angleich an SO verändern; Q3/Q5. Fehlerbereinigung der Bridge ausdrücklich mit Mocks prüfen. |
-| Halteverhalten | Kein explizites Hold-Opt-in | U-Robot bietet `supports_command_hold`, `supports_position_hold`, `hold()`; SO aktiviert Position-Hold. NexArm nicht automatisch für zusätzliche Hold-/Homing-Bewegungen freischalten; Q7. |
-| CLI / Beispiele | Direkte Hersteller-Imports, YAMLs und `python -m ...` | Standard-Entry-Points mit `uv run lerobot-*`; `--config_path` gegen aktuelle Dataclasses prüfen. `lerobot-calibrate` verbindet mit `calibrate=False`, ruft dann `calibrate()` auf und trennt im `finally`. |
+| Base classes | `Robot` / `Teleoperator`, same essential abstract device methods | Keep deriving directly from them. External absolute imports instead of relative imports within the upstream package tree. `config_class` and `name` stay set. |
+| Types | Base classes import `lerobot.types` | Currently `lerobot.lerobot_types` for `RobotAction` / `RobotObservation`. The dict-based interface stays. |
+| Config registration | Dataclasses with `RobotConfig.register_subclass` or `TeleoperatorConfig.register_subclass` | Mechanism and base configuration (`id`, `calibration_dir`) are the same. Keep the names `nexarm_follower` / `nexarm_leader`, trigger registration via plugin import. |
+| Factory / discovery | NexArm branches in factories and imports in CLI files | Unmodified upstream factories use `make_device_from_device_class`. The installed plugin must be registered before parsing; details below. |
+| Motor bus | Standalone `NexArmMotorsBus`, not derived from the generic motor bus | Leave it standalone. SO now uses `SerialMotorsBus` / rustypot for STS3215; that is not a driver for the NexArm bridge. Do not adopt any STS3215 register, PID, mode or motor setup commands. |
+| Calibration format | `MotorCalibration`: `id`, `drive_mode`, `homing_offset`, `range_min`, `range_max` | The same five fields still exist. Adopt JSON per device/ID and default paths; validated ranges and direction instead of old placeholders. Resolve Q1, Q2 and Q4. |
+| Calibration procedure | `calibrate()` writes `0..4095`, offset `2048`, `drive_mode=0` for all axes across the board; the values are not used for I/O | SO records ranges, sets homing and writes motor calibration. NexArm needs manual movement with torque off and CMD 96, storage on the host and software conversion; the bridge offers no documented register commands for homing. |
+| Reusing the file | Old base classes load JSON; NexArm already accepts any non-empty content or the existence of the file | Upstream additionally has `_keep_calibration_file(bus)`, which calls `disable_torque()` and `write_calibration()`. Do not apply this blindly to NexArm. Plan a separate reuse dialog with content validation; no invented firmware write operations. |
+| Calibration directory | Robot creates the directory in the constructor | U robot only when saving; teleoperator still in the constructor. Take the default path and write behavior into account, restrict tests to temporary directories. |
+| Units | NexArm outputs raw positions as `float` and accepts raw target values | SO uses degrees or percent/range values. Conversion must happen inside the devices before returning to LeRobot and before serial writes, not only in the policy. See section 5. |
+| Motor features | Six `<joint>.pos: float` in a fixed order | Same keys, IDs and order; from now on values in SO units. Features must be available without a connection. |
+| Cameras | Configurable names; RGB shape `(height, width, 3)`; `read_latest()`, on timeout `async_read(timeout_ms=2000)` | Both read APIs exist at the pin. Keep the existing Windows fallback. SO can additionally provide optional depth features; for our two OpenCV RGB cameras no depth extension is needed. |
+| Leader feedback | `feedback_features={}`, `send_feedback()` without effect | SOLeader can have positions written back to it. Do not add new active leader control for NexArm; keep the empty feedback capabilities. |
+| Processors | Teleoperate/record already use `make_default_processors()` | U still uses three identity pipelines for teleop action, robot action and observation. No additional NexArm normalization plugin and no double conversion. Policy processors remain responsible for their own statistics. |
+| `send_action()` | CMD 97, then CMD 96; returns measured positions, on timeout the sent targets | SO returns applied target values. U recording stores the return value as the action. Do not silently change the return value, the readback and their timing; Q6. |
+| Lifecycle | Idempotent NexArm connections; leader torque off; follower bridge on/off, torque on during configuration | SO uses connection decorators. Make the interfaces compatible, but do not change existing NexArm command sequences and torque defaults just to align with SO; Q3/Q5. Explicitly check bridge error cleanup with mocks. |
+| Hold behavior | No explicit hold opt-in | U robot offers `supports_command_hold`, `supports_position_hold`, `hold()`; SO enables position hold. Do not automatically enable NexArm for additional hold/homing movements; Q7. |
+| CLI / examples | Direct vendor imports, YAMLs and `python -m ...` | Standard entry points with `uv run lerobot-*`; check `--config_path` against current dataclasses. `lerobot-calibrate` connects with `calibrate=False`, then calls `calibrate()` and disconnects in `finally`. |
 
-### 4.1 Plugin-Konvention am Pin
+### 4.1 Plugin convention at the pin
 
-Maßgeblich: U `src/lerobot/utils/import_utils.py:184` und `:249` sowie
-`docs/source/integrate_hardware.mdx`, Abschnitt „Plugin“.
+Authoritative: U `src/lerobot/utils/import_utils.py:184` and `:249` as well as
+`docs/source/integrate_hardware.mdx`, section "Plugin".
 
-- Der Scanner liest **installierte Distributionen** über `importlib.metadata`.
-  Deren `Name` muss mit `lerobot_robot_`, `lerobot_teleoperator_` oder einem anderen
-  dort unterstützten Präfix beginnen. Er importiert genau diesen Namen.
-  Ein alleiniger Distributionsname `lerobot-nexarm` wird nicht erkannt;
-  nur ein passend benanntes Python-Modul daneben reicht ebenfalls nicht.
-  Dieser Mechanismus verwendet keine Plugin-Entry-Point-Gruppe.
-- Geplanter Aufbau: Repo weiter `lerobot-nexarm`, eine Distribution mit dem
-  erkannten Namen `lerobot_robot_nexarm`, deren gleichnamiger Import beide
-  Configs registriert. Robot und Teleoperator können in diesem einen Paket liegen;
-  der Scanner erzwingt keine getrennten Distributionen für die beiden Gerätetypen.
-  Gemeinsamer Serial-Treiber bleibt paketintern, ohne Erweiterung von `lerobot/`.
-- `NexArmFollowerConfig` muss zu `NexArmFollower` und `NexArmLeaderConfig` zu
-  `NexArmLeader` führen. Factory-Suchorte sind Config-Modul, Elternpaket,
-  Elternpaket plus kleingeschriebener Klassenname und das Modul ohne `config_`.
-  Geräte und Configs aus dem Paket-`__init__.py` exportieren.
-- Im späteren Installationstest den tatsächlich erzeugten Metadata-`Name`
-  einschließlich Bindestrich-/Unterstrichbehandlung prüfen. Danach in einem
-  frischen Prozess nur `register_third_party_plugins()` aufrufen und beide
-  Configs sowie Geräte über die LeRobot-Factories erzeugen, ohne `connect()`.
-  Ein Test mit vorherigem manuellem NexArm-Import würde die Discovery nicht belegen.
-- Calibrate, Teleoperate und Record rufen den Scanner vor dem Parsen auf.
-  `lerobot-find-port` ist dagegen ein generisches Enumerationstool ohne
-  `--robot.type` / `--teleop.type`; dafür gibt es nichts NexArm-spezifisch zu registrieren.
+- The scanner reads **installed distributions** via `importlib.metadata`.
+  Their `Name` must start with `lerobot_robot_`, `lerobot_teleoperator_` or another
+  prefix supported there. It imports exactly this name.
+  A distribution name of `lerobot-nexarm` alone is not recognized;
+  a suitably named Python module next to it is not enough either.
+  This mechanism does not use a plugin entry point group.
+- Planned structure: the repo stays `lerobot-nexarm`, one distribution with the
+  recognized name `lerobot_robot_nexarm`, whose import of the same name registers both
+  configs. Robot and teleoperator can live in this one package;
+  the scanner does not require separate distributions for the two device types.
+  The shared serial driver stays internal to the package, without extending `lerobot/`.
+- `NexArmFollowerConfig` must lead to `NexArmFollower` and `NexArmLeaderConfig` to
+  `NexArmLeader`. The factory search locations are the config module, the parent package,
+  the parent package plus the lowercase class name and the module without `config_`.
+  Export devices and configs from the package `__init__.py`.
+- In the later installation test, check the metadata `Name` actually generated,
+  including hyphen/underscore handling. Then, in a
+  fresh process, call only `register_third_party_plugins()` and create both
+  configs and devices via the LeRobot factories, without `connect()`.
+  A test with a prior manual NexArm import would not prove discovery.
+- Calibrate, teleoperate and record call the scanner before parsing.
+  `lerobot-find-port`, on the other hand, is a generic enumeration tool without
+  `--robot.type` / `--teleop.type`; there is nothing NexArm-specific to register for it.
 
-### 4.2 Beispiele, Abhängigkeiten und Dokumentation
+### 4.2 Examples, dependencies and documentation
 
-Später `teleoperate.yaml`, `record.yaml` und `inference.yaml` auf Basis der
-Herstellerdateien neu prüfen: `COM19`/`COM18` nur als Windows-Platzhalter,
-explizite Geräte-IDs für getrennte Kalibrierungen, Kameras `front` und `wrist`,
-640×480 bei 30 fps. Konfigurationsfelder für Kameraindizes, Namen und Format
-bleiben änderbar. `fourcc: MJPG` ist nach Entscheidung Q8 Windows-Beispieldefault.
+Later, re-check `teleoperate.yaml`, `record.yaml` and `inference.yaml` based on the
+vendor files: `COM19`/`COM18` only as Windows placeholders,
+explicit device IDs for separate calibrations, cameras `front` and `wrist`,
+640×480 at 30 fps. Configuration fields for camera indices, names and format
+stay changeable. Following decision Q8, `fourcc: MJPG` is the Windows example default.
 
-`inference.yaml` nutzt `lerobot-rollout`, `strategy.type=sentry` und einen separat
-anzugebenen `policy.path`. Diese Schnittstelle gibt es am Pin weiterhin; Laufzeit-,
-Dataset- und Policy-Konfiguration müssen trotzdem gegen `rollout/configs.py`
-validiert werden. Daraus folgt keine Implementierung eines Policy-Servers oder
-F3A-Trainings. Automatische Rückkehr zur Startpose ist gesondert zu beachten (Q7).
+`inference.yaml` uses `lerobot-rollout`, `strategy.type=sentry` and a separately
+specified `policy.path`. This interface still exists at the pin; runtime,
+dataset and policy configuration must nevertheless be validated against `rollout/configs.py`.
+This does not imply implementing a policy server or
+F3A training. Automatic return to the start pose needs separate attention (Q7).
 
-Das alte Extra `lerobot[nexarm]` existiert im Upstream nicht. Direkte pyserial-
-Abhängigkeit vorsehen und für die dokumentierten CLIs die benötigten Upstream-
-Extras berücksichtigen (`core_scripts` bündelt Dataset, Hardware und Visualisierung).
-Auch das `cloud`-Extra muss dieselbe vollständige Git-Revision verwenden.
-Installation und CLI-Importe sind später tatsächlich zu prüfen, nicht hier als
-bereits funktionierend vorauszusetzen.
+The old extra `lerobot[nexarm]` does not exist upstream. Provide a direct pyserial
+dependency and take into account the upstream extras needed for the documented CLIs
+(`core_scripts` bundles dataset, hardware and visualization).
+The `cloud` extra must also use the same full git revision.
+Installation and CLI imports must actually be checked later, not assumed here
+to already work.
 
-README muss `uv`/venv auf Windows, Pin-Installation plus editierbares Plugin,
-Port-/Kamerasuche, Kalibrierung mit manuellen Richtungen, Teleoperation und
-Recording erklären. Troubleshooting: Bridge-Modus, beide Checksummen, belegte
-COM-Ports; unter WSL USB per usbipd anbinden und unzuverlässige USB-Kameras erwähnen.
-Ein Pin-Bump ist ein separater bewusster Schritt: API-/Discovery-/Einheiten-Diff,
-Tests und Beispiele erneut prüfen, beide Git-Pins gemeinsam ändern und erst
-danach menschliche Hardwareabnahme. Kein automatisches Upgrade.
+The README must explain `uv`/venv on Windows, pin installation plus editable plugin,
+port/camera search, calibration with manual directions, teleoperation and
+recording. Troubleshooting: bridge mode, both checksums, busy
+COM ports; under WSL attach USB via usbipd and mention unreliable USB cameras.
+A pin bump is a separate deliberate step: API/discovery/units diff,
+re-check tests and examples, change both git pins together and only
+then a human hardware acceptance test. No automatic upgrade.
 
-## 5. Erhaltenes Hardwareverhalten und genaue Normalisierung
+## 5. Preserved hardware behavior and exact normalization
 
-### 5.1 Protokoll und Mapping
+### 5.1 Protocol and mapping
 
-Quelle: H/O `src/lerobot/motors/nexarm/nexarm.py:42–114` und `:124–255`.
+Source: H/O `src/lerobot/motors/nexarm/nexarm.py:42–114` and `:124–255`.
 
-- HX-30HM, Positionen `0..4095`, 1 Mbps. System-ID `0xFF`; Frame
+- HX-30HM, positions `0..4095`, 1 Mbps. System ID `0xFF`; frame
   `FF FF ID LEN CMD ARGS... CHECKSUM`, `LEN=len(ARGS)+2`.
-  Gesendete Prüfsumme: `(~sum(ID, LEN, CMD, ARGS...)) & 0xFF`.
-- Empfang akzeptiert unverändert die vollständige Prüfsumme **und**
-  `(~sum(ID, LEN, CMD)) & 0xFF`, also die kurze fehlerhafte Leader-Prüfsumme.
-  Der bestehende Parser toleriert beide generell, nicht nur nach einer Rollenprüfung.
-- CMD 96 fordert sechs Positionen an; Antwortdaten sind sechs Little-Endian-`int16`
-  (12 Byte). Bestehender Treiber begrenzt gelesene Werte auf `0..4095` und versucht
-  standardmäßig insgesamt dreimal; Firmware-Debugtext kann den Datenstrom stören.
-- CMD 97 schreibt sechs Little-Endian-`int16` ohne Antwort. CMD 98 nutzt Argument
-  `1`/`0` für Torque an/aus; CMD 68 ebenso für Bridge an/aus, ausschließlich Follower.
-- Timing erhalten: Serial-Timeout/Write-Timeout 50 ms, Reply-Timeout 150 ms,
-  nach Portöffnung 100 ms, Torque 20 ms, Bridgewechsel 100 ms, zwischen Read-Retries
-  5 ms; Buffer-Resynchronisierung und Serial-Lock nicht beiläufig entfernen.
-- Leader-Mapping rundet/begrenzt zunächst raw; für `shoulder_lift` anschließend
-  `4096-pos`, zum Schluss erneut Begrenzung auf `0..4095`.
-  Daher wird raw `0` zu `4095`, nicht zu `4096` oder `4095-pos`.
-- Zusätzliche alte Greiferabbildung: `2833 + (pos-2048)*4`, begrenzt auf
-  `[1195,2833]`. Das ist mehr als ein Bereichslimit und muss bei Q2 berücksichtigt werden.
-  Der alte Bus und Follower begrenzen allgemeine Writes nur auf `0..4095`;
-  die spezielle Greiferbegrenzung liegt bisher im Leader-Mapping. Für die neue
-  normalisierte Follower-Schnittstelle gilt der vorgegebene Greiferbereich auch
-  für Policy-Aktionen; die Einbindung in Kalibrierung und Mapping bleibt Q2/Q4.
-- Der bisherige Positionsleser prüft Nutzdatenlänge, aber nicht explizit, ob die
-  Antwort-CMD zu CMD 96 passt. Keine Änderung der Antwortakzeptanz als beiläufiges
-  „Aufräumen“; etwaige spätere Protokollhärtung separat begründen.
+  Sent checksum: `(~sum(ID, LEN, CMD, ARGS...)) & 0xFF`.
+- Reception accepts, unchanged, the full checksum **and**
+  `(~sum(ID, LEN, CMD)) & 0xFF`, i.e. the short incorrect leader checksum.
+  The existing parser tolerates both in general, not only after a role check.
+- CMD 96 requests six positions; the reply data are six little-endian `int16`
+  (12 bytes). The existing driver clamps read values to `0..4095` and by default
+  tries three times in total; firmware debug text can disturb the data stream.
+- CMD 97 writes six little-endian `int16` without a reply. CMD 98 uses argument
+  `1`/`0` for torque on/off; CMD 68 likewise for bridge on/off, follower only.
+- Preserve timing: serial timeout/write timeout 50 ms, reply timeout 150 ms,
+  100 ms after opening the port, torque 20 ms, bridge switch 100 ms, 5 ms between read retries;
+  do not casually remove buffer resynchronization and the serial lock.
+- The leader mapping first rounds/clamps raw; for `shoulder_lift` it then applies
+  `4096-pos`, and finally clamps again to `0..4095`.
+  Therefore raw `0` becomes `4095`, not `4096` or `4095-pos`.
+- Additional old gripper mapping: `2833 + (pos-2048)*4`, clamped to
+  `[1195,2833]`. This is more than a range limit and must be taken into account in Q2.
+  The old bus and follower clamp general writes only to `0..4095`;
+  the special gripper clamping has so far been in the leader mapping. For the new
+  normalized follower interface, the prescribed gripper range also applies
+  to policy actions; its integration into calibration and mapping remains Q2/Q4.
+- The existing position reader checks the payload length, but does not explicitly check whether the
+  reply CMD matches CMD 96. No change to reply acceptance as casual
+  "cleanup"; justify any later protocol hardening separately.
 
-### 5.2 SO-Konvention am exakten Upstream-Pin
+### 5.2 SO convention at the exact upstream pin
 
-Quellen: U `robots/so_follower/config_so_follower.py:41–42`,
+Sources: U `robots/so_follower/config_so_follower.py:41–42`,
 `robots/so_follower/so_follower.py:67–79`,
-`teleoperators/so_leader/config_so_leader.py:29–30` und
-`motors/motors_bus.py:1010–1067` (jeweils unter `src/lerobot/`).
+`teleoperators/so_leader/config_so_leader.py:29–30` and
+`motors/motors_bus.py:1010–1067` (each under `src/lerobot/`).
 
-| Kanäle | Default `use_degrees=True` | Option `use_degrees=False` |
+| Channels | Default `use_degrees=True` | Option `use_degrees=False` |
 | --- | --- | --- |
-| IDs 1–5, fünf Armachsen | `MotorNormMode.DEGREES` | `MotorNormMode.RANGE_M100_100`, `[-100,100]` |
-| ID 6, Greifer | Immer `MotorNormMode.RANGE_0_100`, `[0,100]` | Ebenfalls `[0,100]` |
+| IDs 1–5, five arm axes | `MotorNormMode.DEGREES` | `MotorNormMode.RANGE_M100_100`, `[-100,100]` |
+| ID 6, gripper | Always `MotorNormMode.RANGE_0_100`, `[0,100]` | Also `[0,100]` |
 
-Das sind die von LeRobot sichtbaren Hardwareeinheiten. Insbesondere ist
-`[-100,100]` am Pin **nicht** der Default der fünf Armachsen.
+These are the hardware units visible to LeRobot. In particular,
+`[-100,100]` is **not** the default of the five arm axes at the pin.
 
-Mit Kalibrierungsgrenzen `a=range_min`, `b=range_max`, `m=(a+b)/2`, `b>a` und
-`c=clip(raw,a,b)` berechnet der gepinnte Motorbus:
+With calibration limits `a=range_min`, `b=range_max`, `m=(a+b)/2`, `b>a` and
+`c=clip(raw,a,b)`, the pinned motor bus computes:
 
-| Modus | raw → LeRobot | LeRobot → raw |
+| Mode | raw → LeRobot | LeRobot → raw |
 | --- | --- | --- |
-| `RANGE_M100_100` | `v=200*(c-a)/(b-a)-100`; bei invertiertem `drive_mode`: `-v` | Vorzeichen rückgängig machen, auf `[-100,100]` begrenzen; `int((v+100)/200*(b-a)+a)` |
-| `RANGE_0_100` | `v=100*(c-a)/(b-a)`; bei invertiertem `drive_mode`: `100-v` | Inversion rückgängig machen, auf `[0,100]` begrenzen; `int(v/100*(b-a)+a)` |
-| `DEGREES` | `(raw-m)*360/4095` bei 12 Bit | `int(v*4095/360+m)` |
+| `RANGE_M100_100` | `v=200*(c-a)/(b-a)-100`; with inverted `drive_mode`: `-v` | Undo the sign, clamp to `[-100,100]`; `int((v+100)/200*(b-a)+a)` |
+| `RANGE_0_100` | `v=100*(c-a)/(b-a)`; with inverted `drive_mode`: `100-v` | Undo the inversion, clamp to `[0,100]`; `int(v/100*(b-a)+a)` |
+| `DEGREES` | `(raw-m)*360/4095` for 12 bits | `int(v*4095/360+m)` |
 
-Gradwerte haben damit keinen festen, kalibrierungsunabhängigen Bereich `[-100,100]`
-oder `[-180,180]`; Endpunkte hängen vom erfassten Bewegungsbereich ab.
-Der Grad-Zweig verwendet den ungeclippten Rohwert und wendet `drive_mode` im
-untersuchten Code nicht an. Die Umkehrfunktion ebenfalls nicht. `int()` kürzt
-ab, während die alte NexArm-Aktionsschnittstelle `round()` verwendet. Diese Details
-sind relevant und dürfen beim Nachbauen nicht unbemerkt abweichen (Q1).
+Degree values therefore have no fixed, calibration-independent range `[-100,100]`
+or `[-180,180]`; the endpoints depend on the recorded range of motion.
+The degree branch uses the unclipped raw value and does not apply `drive_mode` in the
+examined code. Neither does the inverse function. `int()` truncates,
+while the old NexArm action interface uses `round()`. These details
+are relevant and must not deviate unnoticed when reimplementing (Q1).
 
-Die Richtung kann ohne neues JSON-Feld als `drive_mode=0` für Signum `+1` und
-`drive_mode=1` für Signum `-1` dokumentiert werden. Das ist ein geplanter
-Softwarevertrag des Plugins, kein Schreiben eines HX-30HM-Drive-Mode-Registers.
-Für den Gradmodus muss der Konflikt mit U ausdrücklich gelöst werden.
-Bereichsinversion des Greifers erfolgt um 50 (`100-v`), nicht als negatives Prozent.
+The direction can be documented without a new JSON field as `drive_mode=0` for sign `+1` and
+`drive_mode=1` for sign `-1`. This is a planned
+software contract of the plugin, not a write to an HX-30HM drive mode register.
+For degree mode the conflict with U must be resolved explicitly.
+Range inversion of the gripper happens around 50 (`100-v`), not as a negative percentage.
 
-### 5.3 Kalibrierung und Policy-Vertrag
+### 5.3 Calibration and policy contract
 
-Standard-Dateien entsprechend den Basisklassen:
+Default files according to the base classes:
 
 - `${HF_LEROBOT_CALIBRATION}/robots/nexarm_follower/<id>.json`
 - `${HF_LEROBOT_CALIBRATION}/teleoperators/nexarm_leader/<id>.json`
 
-Ohne Umgebungs-Override ist `HF_LEROBOT_CALIBRATION` unter
-`HF_LEROBOT_HOME/calibration`, standardmäßig unter `HF_HOME/lerobot/calibration`.
-`calibration_dir` kann den gerätespezifischen Ordner überschreiben.
-Quelle: U `utils/constants.py:63–101`, `robots/robot.py:59–68,163–184` und
+Without an environment override, `HF_LEROBOT_CALIBRATION` is under
+`HF_LEROBOT_HOME/calibration`, by default under `HF_HOME/lerobot/calibration`.
+`calibration_dir` can override the device-specific folder.
+Source: U `utils/constants.py:63–101`, `robots/robot.py:59–68,163–184` and
 `teleoperators/teleoperator.py:48–59,144–172`.
 
-Geplant ist JSON mit einem Eintrag pro unverändertem Jointnamen und den fünf
-`MotorCalibration`-Feldern. Min/Max werden manuell durch Bewegen erfasst,
-Richtung zunächst explizit dokumentiert und später von Menschen pro Joint gesetzt.
-Vollständigkeit aller sechs IDs, gültige Grenzen und zulässige Richtungen prüfen;
-Dateiexistenz allein reicht nicht. Ohne gültige Kalibrierung keine Aktionen senden.
-`connect(calibrate=False)` muss dennoch den Kalibrierungs-CLI ermöglichen; dazu
-müssen Rohlesen und normierte Aktionsfreigabe getrennt sein (Q5).
+The plan is JSON with one entry per unchanged joint name and the five
+`MotorCalibration` fields. Min/max are recorded manually by moving the joints,
+the direction is initially documented explicitly and later set by humans per joint.
+Check completeness of all six IDs, valid limits and permitted directions;
+the existence of the file alone is not enough. Without valid calibration, send no actions.
+`connect(calibrate=False)` must nevertheless allow the calibration CLI; for this,
+raw reading and enabling normalized actions must be separate (Q5).
 
-SO kalibriert `wrist_roll` als volle Umdrehung und schreibt Homing/Limit-Register.
-Das ist für NexArm nicht belegt. Alle NexArm-Gelenke wie beauftragt tatsächlich
-vermessen, keine volle freie Wrist-Umdrehung und keine Firmware-Offsetschreibfunktion
-erfinden. Software-Zentrierung, eventueller Encoder-Wrap und Altdateien siehe Q4.
+SO calibrates `wrist_roll` as a full revolution and writes homing/limit registers.
+This is not documented for NexArm. Actually measure all NexArm joints as instructed;
+do not invent a full free wrist revolution or a firmware offset write function.
+Software centering, possible encoder wrap and old files: see Q4.
 
-F3A-Prozessoren normalisieren anschließend für das Modell; das ersetzt nicht die
-Rohencoder-Konvertierung im Gerät. U `docs/source/flux3.mdx`, „Defaults and
-normalization“, weist darauf hin, dass gespeicherte Quantile Gelenkreihenfolge,
-Einheiten und Kalibrierung voraussetzen und keine universellen SO-101-Werte sind.
-„raw states/actions“ dort bedeutet Eingabedaten vor der Modellnormalisierung;
-es ist keine Aufforderung, die NexArm-Encoderwerte unverändert als SO-Werte auszugeben.
-Gleiche Namen und Skalen allein belegen noch keine physische Checkpoint-Kompatibilität.
+F3A processors then normalize for the model; this does not replace the
+raw encoder conversion in the device. U `docs/source/flux3.mdx`, "Defaults and
+normalization", points out that stored quantiles assume joint order,
+units and calibration and are not universal SO-101 values.
+"raw states/actions" there means input data before model normalization;
+it is not a request to output the NexArm encoder values unchanged as SO values.
+Identical names and scales alone do not yet prove physical checkpoint compatibility.
 
-Die F3A-Dokumentation nennt für das SO-101-Paket `observation.images.scene` und
-`observation.images.wrist`. Die gewünschten NexArm-Defaults bleiben `front`/`wrist`;
-später Namen konfigurieren oder Upstreams `rename_map` verwenden, keine Namen
-fest im Treiber verdrahten.
+The F3A documentation names `observation.images.scene` and
+`observation.images.wrist` for the SO-101 package. The desired NexArm defaults remain `front`/`wrist`;
+later configure the names or use upstream's `rename_map`; do not hard-wire names
+in the driver.
 
-## 6. Ursprüngliche Fragen und freigegebene Entscheidungen
+## 6. Original questions and approved decisions
 
-Die nachfolgenden ursprünglichen Fragen sind durch die ausdrücklichen Antworten
-des Nutzers zur Implementierung freigegeben. Der jeweilige Befund bleibt zur
-Nachvollziehbarkeit stehen; maßgeblich ist die Entscheidung unter jeder Frage.
-Reale Messwerte und Hardwareabnahme bleiben offen, siehe Abschnitt 8.
+The original questions below are approved for implementation by the explicit answers
+of the user. Each finding is kept for
+traceability; the decision under each question is authoritative.
+Real measured values and the hardware acceptance test remain open, see section 8.
 
-### Q1 — Gradmodus: Richtung, Begrenzung und Quantisierung
+### Q1: Degree mode: direction, clamping and quantization
 
-U ignoriert `drive_mode` bei Gradwerten, obwohl hier eine manuell einstellbare
-Richtung für jedes Gelenk verlangt ist. Soll das Plugin die gleiche Grad-Skalierung
-mit expliziter Software-Vorzeichenumkehr verwenden? Das erfüllt die geforderte
-Richtungsfunktion, ist aber eine bewusste Erweiterung gegenüber diesem U-Zweig.
-Zusätzlich festlegen: U-`int()` oder bisheriges NexArm-`round()` beim Rückweg,
-und Verhalten von Gradaktionen außerhalb der erfassten Grenzen. Keine implizite
-Begrenzung ergänzen, die der Grad-Zweig von U selbst nicht vornimmt.
-**Entschieden:** Grad-Skalierung `360/4095`, explizites Software-Vorzeichen
-über `drive_mode`, Rückweg mit `round()`, Begrenzung auf kalibrierte Rohgrenzen.
-Der Nullpunkt ist nach Q4 der gemessene `homing_offset`, nicht ein implizit
-neu berechneter Min/Max-Mittelpunkt. Das sind bewusste NexArm-Erweiterungen.
-`use_degrees=True` ist der anhand des F3A-Vertrags gewählte Default; die
-Alternative RANGE_M100_100 bleibt explizit konfigurierbar. Evidenz in Abschnitt 8.
+U ignores `drive_mode` for degree values, although a manually adjustable
+direction for each joint is required here. Should the plugin use the same degree scaling
+with an explicit software sign inversion? This fulfills the required
+direction function, but is a deliberate extension compared to this U branch.
+Also decide: U `int()` or the existing NexArm `round()` on the way back,
+and the behavior of degree actions outside the recorded limits. Do not add any implicit
+clamping that the U degree branch itself does not perform.
+**Decided:** degree scaling `360/4095`, explicit software sign
+via `drive_mode`, `round()` on the way back, clamping to the calibrated raw limits.
+Per Q4, the zero point is the measured `homing_offset`, not an implicitly
+recomputed min/max midpoint. These are deliberate NexArm extensions.
+`use_degrees=True` is the default chosen on the basis of the F3A contract; the
+alternative RANGE_M100_100 remains explicitly configurable. Evidence in section 8.
 
-### Q2 — Leader/Follower-Koordinaten und Greiferabbildung
+### Q2: Leader/follower coordinates and gripper mapping
 
-Die alte Funktion liefert bereits **Follower-Rohziele**, einschließlich fester
-Schulterspiegelung und Greiferverstärkung. Unabhängig je Gerät auf Min/Max zu
-normalisieren kann die feste Abbildung verändern; nachträglich nochmals zu
-spiegeln oder das Richtungssignum zu verwenden kann sie doppelt anwenden.
-Wie sollen die Leader-Kalibrierwerte die physisch gelesenen Rohpositionen und die
-abgebildeten Follower-Ziele miteinander verknüpfen? Soll der Leader dafür die
-Follower-Kalibrierung referenzieren, oder wird eine ausdrücklich definierte
-Abbildung in den gemeinsam normierten Raum festgelegt?
-Die Schulterformel `4096-pos` und der Greiferbereich `[1195,2833]` stehen fest;
-die zusätzliche Greiferformel mit Faktor 4 darf nicht still durch eine andere
-Endpunkt-Normalisierung ersetzt werden. Auch die Reihenfolge von Mapping und
-manuellem Vorzeichen sowie der Umgang mit Sättigung müssen eindeutig sein.
-**Entschieden:** Pflichtfeld `follower_calibration_path` am Leader verweist auf
-die tatsächlich vom Follower benutzte JSON. Ablauf: Leader raw → unveränderte
-feste Herstellerabbildung → Follower-Rohziele → Clipping und Normierung mit
-Follower-Kalibrierung. Vorzeichen genau einmal dort. Die eigene Leader-Datei
-dokumentiert seine Messung; ihre Vorzeichen werden nicht noch einmal angewendet.
-Beide Dateien werden beim Reconnect geladen, Änderungen erfordern Neustart beider Geräte.
+The old function already returns **follower raw targets**, including the fixed
+shoulder mirroring and gripper amplification. Normalizing each device independently to min/max
+can change the fixed mapping; mirroring again afterwards
+or using the direction sign can apply it twice.
+How should the leader calibration values link the physically read raw positions and the
+mapped follower targets? Should the leader reference the
+follower calibration for this, or is an explicitly defined
+mapping into the shared normalized space specified?
+The shoulder formula `4096-pos` and the gripper range `[1195,2833]` are fixed;
+the additional gripper formula with factor 4 must not be silently replaced by a different
+endpoint normalization. The order of mapping and
+manual sign as well as the handling of saturation must also be unambiguous.
+**Decided:** the mandatory field `follower_calibration_path` on the leader points to
+the JSON actually used by the follower. Flow: leader raw → unchanged
+fixed vendor mapping → follower raw targets → clipping and normalization with the
+follower calibration. The sign is applied exactly once there. The leader's own file
+documents its measurement; its signs are not applied again.
+Both files are loaded on reconnect; changes require a restart of both devices.
 
-### Q3 — Torque beim Disconnect: Quelle, SO und alter Test widersprechen sich
+### Q3: Torque on disconnect: source, SO and old test contradict each other
 
-H/O `config_nexarm_follower.py:41` setzt `disable_torque_on_disconnect=False`.
-U-SO setzt `True`; H/O `tests/robots/test_nexarm_follower.py` erwartet ebenfalls
-`True`, obwohl die getestete NexArm-Konfiguration `False` liefert.
-Soll das bisherige Halten oder das Abschalten des Drehmoments Default sein?
-**Entschieden:** `disable_torque_on_disconnect=False` bleibt Herstellerdefault.
-Der neue Regressionstest erwartet explizit False und prüft die Bytefolge ohne
-Torque-off beim normalen Disconnect. Ein optionales True wird separat getestet.
-CMD 68 zum Verlassen der Bridge bleibt verpflichtend; tatsächliches Verhalten
-der Firmware nach Bridge-Ausgang ist noch von Menschen zu bestätigen.
+H/O `config_nexarm_follower.py:41` sets `disable_torque_on_disconnect=False`.
+U SO sets `True`; H/O `tests/robots/test_nexarm_follower.py` also expects
+`True`, although the tested NexArm configuration returns `False`.
+Should holding (as before) or disabling torque be the default?
+**Decided:** `disable_torque_on_disconnect=False` stays the vendor default.
+The new regression test explicitly expects False and checks the byte sequence without
+torque off on a normal disconnect. An optional True is tested separately.
+CMD 68 for leaving the bridge remains mandatory; the actual behavior
+of the firmware after leaving the bridge still has to be confirmed by humans.
 
-### Q4 — Kalibrierungsnullpunkt, Grenzübertritt und alte Platzhalterdateien
+### Q4: Calibration zero point, boundary crossing and old placeholder files
 
-Der alte Offset `2048` ist nur ein gespeicherter Platzhalter; der NexArm-Treiber
-verwendet oder programmiert ihn nicht. U setzt Homing in den Motoren.
-Wie wird die gewünschte SO-101-Referenzpose am realen NexArm festgelegt und
-`homing_offset` bei rein hostseitiger Kalibrierung interpretiert? Überschreitet
-ein benutzter Bewegungsbereich den Encoderübergang `4095↔0`? Dann reichen einfache
-Roh-Min/Max ohne festgelegten Umgang mit Wrap nicht aus.
-Wie werden vorhandene pauschale Alt-JSONs von echten Messkalibrierungen unterschieden
-und neu eingemessen, obwohl beide dasselbe Schema und erlaubte `drive_mode`-Werte haben?
-Für den Greifer Messbereich innerhalb `[1195,2833]` und Bedeutung der Endpunkte
-(offen/geschlossen) am Arm bestätigen; keine vermeintlichen Messwerte voraussetzen.
-**Entschieden:** Zwei Messschritte: SO-101-Referenzpose lesen und als hostseitigen
-Roh-Nullpunkt in `homing_offset` speichern, dann Bereiche beim manuellen Bewegen
-aller Gelenke aufnehmen. Kein Schreiben von Servo-Offsets. Ein Sprung von mehr
-als 2048 Ticks zwischen Messungen bricht als möglicher Wrap/Sampling-Sprung ab.
-Es gibt keine automatische Wrap-Korrektur. Die vollständige alte Platzhaltersignatur
-wird verworfen; ungültige/fehlende Felder ebenfalls. Follower-Greifergrenzen müssen
-innerhalb `[1195,2833]` liegen, der Leader-Rohgreifer wird separat vermessen.
-Min/Max, Referenzpose und offene Greiferseite bleiben menschliche Messaufgaben.
+The old offset `2048` is only a stored placeholder; the NexArm driver
+neither uses nor programs it. U sets homing in the motors.
+How is the desired SO-101 reference pose defined on the real NexArm, and how is
+`homing_offset` interpreted with purely host-side calibration? Does
+a used range of motion cross the encoder transition `4095↔0`? If so, simple
+raw min/max without a defined handling of wrap are not sufficient.
+How are existing blanket old JSONs distinguished from real measured calibrations
+and re-measured, although both have the same schema and permitted `drive_mode` values?
+For the gripper, confirm the measured range within `[1195,2833]` and the meaning of the endpoints
+(open/closed) on the arm; do not assume supposed measured values.
+**Decided:** two measurement steps: read the SO-101 reference pose and store it as the host-side
+raw zero point in `homing_offset`, then record ranges while manually moving
+all joints. No writing of servo offsets. A jump of more
+than 2048 ticks between measurements aborts as a possible wrap/sampling jump.
+There is no automatic wrap correction. The complete old placeholder signature
+is rejected; invalid/missing fields as well. Follower gripper limits must
+lie within `[1195,2833]`; the leader raw gripper is measured separately.
+Min/max, reference pose and the open side of the gripper remain human measurement tasks.
 
-### Q5 — Kalibrierung: Torque und Connect ohne Freigabe für Aktionen
+### Q5: Calibration: torque and connect without enabling actions
 
-Der CLI ruft `connect(calibrate=False)` vor `calibrate()` auf. Der alte Follower
-schaltet trotzdem in `configure()` Torque an. Für das manuelle Vermessen muss
-Torque aus sein. Soll dieser Connect-Pfad durchgehend torque off bleiben und
-erst ein kalibrierter normaler Betriebsstart Torque einschalten? Zeitpunkt des
-Wiedereinschaltens nach Kalibrierung und Verhalten bei Abbruch festlegen.
-Normierte Aktionen bleiben ohne gültige Kalibrierung in jedem Fall gesperrt.
-**Entschieden:** `connect(calibrate=False)` ist durchgehend torque off, auch bei
-vorhandener Kalibrierung. Normales Connect darf Torque nur bei gültigen Daten
-aktivieren. Neue Kalibrierung, Wiederverwendung im Kalibrier-CLI und Abbruch
-lassen Aktionen gesperrt; erst Reconnect gibt sie frei. Bei Abbruch: Torque-off,
-Bridge-Ausgang, Port schließen. Vorherige JSON wird bei fehlgeschlagener Messung
-nicht überschrieben; neue Dateien werden atomar ersetzt.
+The CLI calls `connect(calibrate=False)` before `calibrate()`. The old follower
+nevertheless switches torque on in `configure()`. For manual measurement,
+torque must be off. Should this connect path stay torque off throughout, and
+only a calibrated normal operating start switch torque on? Define when torque is
+switched on again after calibration and the behavior on abort.
+Normalized actions remain blocked without valid calibration in any case.
+**Decided:** `connect(calibrate=False)` is torque off throughout, even when
+a calibration exists. A normal connect may enable torque only with valid data.
+A new calibration, reuse in the calibration CLI and abort
+leave actions blocked; only a reconnect enables them. On abort: torque off,
+bridge exit, close the port. The previous JSON is not overwritten if a measurement fails;
+new files are replaced atomically.
 
-### Q6 — `send_action`: Zielwert oder gemessene Rückmeldung als Dataset-Aktion
+### Q6: `send_action`: target value or measured feedback as the dataset action
 
-H/O gibt nach CMD 97 die CMD-96-Messung zurück, U-SO dagegen den angewendeten
-Zielwert. `lerobot-record` speichert diese Rückgabe als Aktion; Messwerte würden
-somit Zielkommandos im Dataset ersetzen. Welche Semantik soll gelten?
-Vorschlag zur Klärung: normalisierte tatsächlich gesendete Ziele zurückgeben,
-Messwerte als Beobachtung führen. Separat entscheiden, ob der bisherige zusätzliche
-CMD-96-Read nach jedem Write erhalten bleibt; sein Entfernen ändert das I/O-Timing.
-**Entschieden:** Rückgabe sind erneut normierte tatsächlich geschriebene,
-quantisierte und begrenzte Ziele. Readback wird nicht zum Dataset-Aktionswert.
-`readback_after_write: bool = True` erhält den zusätzlichen CMD-96-Read und dessen
-Timeout-Toleranz; False lässt ihn aus. Ob False am Arm sinnvoll ist, bleibt offen.
+H/O returns the CMD 96 measurement after CMD 97, U SO on the other hand the applied
+target value. `lerobot-record` stores this return value as the action; measured values would
+thus replace target commands in the dataset. Which semantics should apply?
+Proposal for resolution: return the normalized targets actually sent,
+keep measured values as the observation. Decide separately whether the existing additional
+CMD 96 read after each write is kept; removing it changes the I/O timing.
+**Decided:** the return value is the re-normalized targets actually written,
+quantized and clamped. Readback does not become the dataset action value.
+`readback_after_write: bool = True` keeps the additional CMD 96 read and its
+timeout tolerance; False omits it. Whether False makes sense on the arm remains open.
 
-### Q7 — Zusätzliche Hold-/Homing-Bewegungen im aktuellen Rollout
+### Q7: Additional hold/homing movements in the current rollout
 
-Soll NexArm am neuen `supports_position_hold`-Vertrag teilnehmen? Das ist bei SO
-aktiviert, im alten NexArm aber nicht vorhanden. Zudem setzt U
-`RolloutConfig.return_to_initial_position=True` standardmäßig; die Hersteller-Doku
-beschreibt ebenfalls Rückkehr, was keine Abnahme dieses Plugins ersetzt.
-Für das Inferenzbeispiel explizit festlegen, ob diese automatische Bewegung gewünscht
-ist. Kein Hold-Opt-in und keine zusätzliche Gerätebewegung aus dem SO-Code übernehmen,
-bevor vollständige normalisierte Zielrückgaben und Verhalten vereinbart sind.
+Should NexArm participate in the new `supports_position_hold` contract? It is
+enabled for SO, but not present in the old NexArm. In addition, U sets
+`RolloutConfig.return_to_initial_position=True` by default; the vendor docs
+also describe a return, which does not replace an acceptance test of this plugin.
+For the inference example, define explicitly whether this automatic movement is desired.
+Do not adopt any hold opt-in and no additional device movement from the SO code
+before complete normalized target return values and behavior have been agreed.
 
-**Entschieden:** Kein Hold-Opt-in, beide Capability-Flags bleiben False.
-Das Inferenzbeispiel setzt explizit `return_to_initial_position: false`.
+**Decided:** no hold opt-in, both capability flags stay False.
+The inference example explicitly sets `return_to_initial_position: false`.
 
-### Q8 — Aktuelle Ports und Windows-Kameraformat
+### Q8: Current ports and Windows camera format
 
-Welcher Satz ist aktuell: Follower/Leader `COM19/COM18`, `COM9/COM10` oder
-`COM4/COM3`? Welche Kameraindizes gehören zu `front` und `wrist`, und ist `MJPG`
-für beide Kameras weiterhin erforderlich? H und O unterscheiden sich in diesen
-gerätewirksamen Parametern. Alle Ports bleiben bis zur menschlichen Zuordnung
-Platzhalter; keine davon wird zur Prüfung geöffnet. Die Aufnahme-Artefakte in
-`old/outputs/` ersetzen diese Bestätigung nicht. Neue Beispiele übernehmen erst
-nach Klärung einen abweichenden Kameraformat-Default.
+Which set is current: follower/leader `COM19/COM18`, `COM9/COM10` or
+`COM4/COM3`? Which camera indices belong to `front` and `wrist`, and is `MJPG`
+still required for both cameras? H and O differ in these
+device-relevant parameters. All ports remain placeholders until humans assign them;
+none of them is opened for checking. The capture artifacts in
+`old/outputs/` do not replace this confirmation. New examples adopt a
+different camera format default only after resolution.
+**Decided:** `COM19`/`COM18` and indices `1`/`2` remain explicitly
+commented placeholders that humans determine. Windows examples use
+configurable MJPG for both cameras. The old COM9/COM10 or COM4/COM3 values
+are not assumed to be the current assignment.
 
-**Entschieden:** `COM19`/`COM18` und Indizes `1`/`2` bleiben ausdrücklich
-kommentierte Platzhalter, die Menschen ermitteln. Windows-Beispiele verwenden
-konfigurierbares MJPG für beide Kameras. Die alten COM9/COM10- oder COM4/COM3-Werte
-werden nicht als aktuelle Zuordnung angenommen.
+Further human acceptance test values: six actual ranges and direction signs,
+the SO reference pose and, for later inference, the exact checkpoint/processor revision
+with matching units and camera keys. Missing values are not estimated.
 
-Weitere menschliche Abnahmewerte: sechs tatsächliche Bereiche und Richtungsvorzeichen,
-SO-Referenzpose sowie für spätere Inferenz die genaue Checkpoint-/Prozessorrevision
-mit passenden Einheiten und Kamera-Keys. Fehlende Werte werden nicht geschätzt.
+## 7. Planned verification and acceptance test after implementation
 
-## 7. Geplante Prüfung und Abnahme nach der Implementierung
+The existing vendor tests are reference material, not an already suitable
+acceptance suite: besides the torque contradiction, the robot tests expect raw values and
+a dummy calibration. New tests must check the agreed normalized contract.
 
-Die vorhandenen Hersteller-Tests sind Referenzmaterial, keine bereits passende
-Abnahmesuite: neben dem Torque-Widerspruch erwarten Robot-Tests rohe Werte und
-Dummy-Kalibrierung. Neue Tests müssen den vereinbarten normierten Vertrag prüfen.
+- Fixed, independently derived bytes for CMD 96/97/98/68, including the CMD 96 reply,
+  little-endian payload, correct and short leader checksum as well as corrupted,
+  truncated frames and frames disturbed by debug text.
+- Exact shoulder mapping including the boundary value `0→4095`; unchanged gripper mapping
+  and saturation according to the resolved Q2 decision.
+- All six channels with both directions, both body modes, endpoints and
+  inner values raw → LeRobot → raw. Define the expected quantization per Q1;
+  values saturated by clipping are not arbitrarily invertible.
+- JSON save/load, manual direction change, incomplete/invalid
+  calibration and the ban on actions without valid data; measurement dialog with mocks.
+- Robot and teleoperator through the real driver logic with a mocked
+  `serial.Serial`: connect/read/write/disconnect, torque sequence, bridge only for the
+  follower, timeouts and cleanup also after a failed camera connect.
+  No test may open a real port; mock cameras as well.
+- Check the installed plugin in a fresh process via upstream's scanner and factories,
+  validate CLI parsing for both types and the three YAMLs without a device connection.
+  Do not start any real `calibrate`/`teleoperate`/`record` loops for this.
+- Check `uv run pytest` as well as installation next to the exact git revision.
+  These checks were not run in the first documentation step;
+  the implementation check carried out since then is documented in section 9.
 
-- Feste, unabhängig hergeleitete Bytes für CMD 96/97/98/68, inklusive CMD-96-Antwort,
-  Little-Endian-Nutzdaten, korrekter und kurzer Leader-Prüfsumme sowie beschädigter,
-  abgeschnittener und durch Debugtext gestörter Frames.
-- Exaktes Schulter-Mapping samt Randwert `0→4095`; unveränderte Greiferabbildung
-  und Sättigung gemäß der geklärten Q2-Entscheidung.
-- Alle sechs Kanäle mit beiden Richtungen, beiden Körpermodi, Endpunkten und
-  inneren Werten raw → LeRobot → raw. Erwartete Quantisierung nach Q1 festlegen;
-  durch Clipping gesättigte Werte sind nicht beliebig invertierbar.
-- JSON-Speichern/Laden, manuelle Richtungsänderung, unvollständige/ungültige
-  Kalibrierung und Verbot von Aktionen ohne gültige Daten; Messdialog mit Mocks.
-- Robot und Teleoperator über die echte Treiberlogik mit gemocktem
-  `serial.Serial`: Connect/Read/Write/Disconnect, Torque-Sequenz, Bridge nur beim
-  Follower, Timeouts und Bereinigung auch nach fehlgeschlagenem Kamera-Connect.
-  Kein Test darf einen echten Port öffnen; Kameras ebenfalls mocken.
-- Installiertes Plugin in frischem Prozess über Upstreams Scanner und Factories
-  prüfen, CLI-Parsing für beide Typen und die drei YAMLs ohne Geräteverbindung
-  validieren. Keine echten `calibrate`-/`teleoperate`-/`record`-Loops dafür starten.
-- `uv run pytest` sowie Installation neben der exakten Git-Revision prüfen.
-  Im ersten Dokumentationsschritt wurden diese Prüfungen nicht ausgeführt;
-  die inzwischen durchgeführte Implementierungsprüfung ist in Abschnitt 9 dokumentiert.
+Only after that do humans test: compare positions with torque off against Hiwonder's PC tool,
+calibrate and check signs, teleoperate, record ten episodes and inspect them in the
+dataset visualizer. This is still pending.
 
-Erst danach testen Menschen: Positionen torque off mit Hiwonders PC-Tool vergleichen,
-kalibrieren und Vorzeichen prüfen, teleoperieren, zehn Episoden aufnehmen und im
-Dataset-Visualizer kontrollieren. Das ist noch ausstehend.
+## 8. Actual F3A SO-101 contract check
 
-## 8. Tatsächliche F3A-SO-101-Vertragsprüfung
+On 2026-11-12, using the HF access enabled by the user, exclusively seven
+contract files were downloaded from `black-forest-labs/flux-3-action-so101`.
+All local download metadata name the same revision
+**`e2584b2698e3b88368854976e354af87ec9893c6`**. No model weights, no VAE and
+no text encoder were requested or loaded.
 
-Am 12.11.2026 mit dem vom Nutzer freigeschalteten HF-Zugang ausschließlich sieben
-Vertragsdateien aus `black-forest-labs/flux-3-action-so101` heruntergeladen.
-Alle lokalen Download-Metadaten nennen dieselbe Revision
-**`e2584b2698e3b88368854976e354af87ec9893c6`**. Kein Modellgewicht, kein VAE und
-kein Textencoder wurden angefordert oder geladen.
-
-| Datei | Byte |
+| File | Bytes |
 | --- | ---: |
 | `config.json` | 2920 |
 | `dataset_statistics.json` | 752 |
@@ -534,24 +533,24 @@ kein Textencoder wurden angefordert oder geladen.
 | `policy_preprocessor_step_3_flux3_observation_history_normalizer.safetensors` | 360 |
 | `policy_preprocessor_step_4_flux3_action_target_normalizer.safetensors` | 184 |
 | `policy_postprocessor_step_0_flux3_action_history_unnormalizer.safetensors` | 184 |
-| **Gesamt** | **6510** |
+| **Total** | **6510** |
 
-Reproduzierbarer lokaler Prüfer: `scripts/inspect_checkpoint_contract.py`.
-`reference/contract_report.json` enthält alle SHA-256-Hashes, Dateigrößen und
-vollständigen Quantile. Download-Aufruf mit exakter Revision steht in
-`reference/README.md`; heruntergeladene Originale sind gitignored.
+Reproducible local checker: `scripts/inspect_checkpoint_contract.py`.
+`reference/contract_report.json` contains all SHA-256 hashes, file sizes and
+complete quantiles. The download invocation with the exact revision is in
+`reference/README.md`; the downloaded originals are gitignored.
 
-Das Skript liest die Safetensors ohne Policy-Initialisierung und bestätigt
-**exakte Gleichheit** aller enthaltenen `state.q01/q99` bzw. `action.q01/q99`
-mit `dataset_statistics.json`, sowohl im Observation-Normalizer als auch im
-Action-Target-Normalizer und Action-Unnormalizer. `config.json` selbst enthält
-`normalization_stats: null`: Die tatsächlichen Statistiken liegen in den
-gespeicherten Prozessorzuständen. `normalization_mapping: IDENTITY` bedeutet hier
-nicht fehlende Normalisierung; der History-Prozessor übernimmt sie.
+The script reads the safetensors without initializing a policy and confirms
+**exact equality** of all contained `state.q01/q99` and `action.q01/q99`
+with `dataset_statistics.json`, both in the observation normalizer and in the
+action target normalizer and action unnormalizer. `config.json` itself contains
+`normalization_stats: null`: the actual statistics are in the
+stored processor states. `normalization_mapping: IDENTITY` here does
+not mean missing normalization; the history processor takes care of it.
 
-Numerische Zusammenfassung (auf drei Nachkommastellen gerundet):
+Numerical summary (rounded to three decimal places):
 
-| Kanal | state q01 | state q99 | action q01 | action q99 |
+| Channel | state q01 | state q99 | action q01 | action q99 |
 | --- | ---: | ---: | ---: | ---: |
 | shoulder_pan | -37.969 | 35.288 | -1.652 | 1.701 |
 | shoulder_lift | -99.316 | 43.076 | -3.235 | 3.487 |
@@ -560,151 +559,151 @@ Numerische Zusammenfassung (auf drei Nachkommastellen gerundet):
 | wrist_roll | -68.712 | 17.753 | -1.708 | 1.699 |
 | gripper | 0.450 | 40.324 | 0.000 | 40.733 |
 
-**Ergebnis: Grad für die fünf Armachsen, 0..100 für den Greifer.**
-Die Quantile allein beweisen das hier nicht: Keines der Zustandsquantile liegt
-außerhalb ±100. Die vorgeschlagene Größenordnungsheuristik ist für diesen
-Checkpoint daher nicht entscheidend. Die explizite Einheitenangabe in der
-[offiziellen SO-101-Modellkarte, „Calibration and normalization“](https://huggingface.co/black-forest-labs/flux-3-action-so101#calibration-and-normalization)
-nennt `use_degrees=True`, Grad um die Gelenkmitte und Greifer 0..100.
-Diese Aussage plus die geprüften Config-/Prozessorverträge begründet den Modus;
-er wurde nicht nur aus dem Default von `so_follower` geraten.
+**Result: degrees for the five arm axes, 0..100 for the gripper.**
+The quantiles alone do not prove this here: none of the state quantiles lies
+outside ±100. The proposed order-of-magnitude heuristic is therefore not decisive for this
+checkpoint. The explicit unit statement in the
+[official SO-101 model card, "Calibration and normalization"](https://huggingface.co/black-forest-labs/flux-3-action-so101#calibration-and-normalization)
+names `use_degrees=True`, degrees around the joint center and gripper 0..100.
+This statement plus the checked config/processor contracts justify the mode;
+it was not merely guessed from the default of `so_follower`.
 
-Die Config legt `action_representation: delta`, `delta_absolute_dims: [-1]`,
-sechs Kanäle, 30 Hz und Kameras `scene`/`wrist` fest. Deshalb sind die ersten fünf
-Aktionsquantile **Winkeldeltas**, keine absoluten Gelenkbereiche; der Greiferkanal
-bleibt absolut. Der gepinnte Code in `processor_flux3.py` lädt diese eigenen
-History-Quantile und integriert die Aktion anschließend. Das Plugin muss
-Hardware-Beobachtungen und absolute Zielaktionen in Grad/Prozent liefern;
-es implementiert keine zusätzliche F3A-Delta-/Statistiknormalisierung.
+The config specifies `action_representation: delta`, `delta_absolute_dims: [-1]`,
+six channels, 30 Hz and cameras `scene`/`wrist`. Therefore the first five
+action quantiles are **angle deltas**, not absolute joint ranges; the gripper channel
+stays absolute. The pinned code in `processor_flux3.py` loads these own
+history quantiles and then integrates the action. The plugin must deliver
+hardware observations and absolute target actions in degrees/percent;
+it does not implement any additional F3A delta/statistics normalization.
 
-Die Modellkarte beschreibt Kalibrierung um die Mitte des Gelenkbereichs.
-Unser explizit freigegebener gemessener Referenznullpunkt kann davon abweichen.
-Menschen müssen die SO-Mittelpose und Richtungen am NexArm angleichen;
-Einheitengleichheit ist kein Nachweis identischer Kinematik oder Zero-shot-Eignung.
+The model card describes calibration around the center of the joint range.
+Our explicitly approved measured reference zero point may differ from it.
+Humans must align the SO center pose and directions on the NexArm;
+equal units are no proof of identical kinematics or zero-shot suitability.
 
-## 9. Implementierungsstand und verbleibende Abnahme
+## 9. Implementation status and remaining acceptance test
 
-- Eigenständige Distribution `lerobot_robot_nexarm`, exakter LeRobot-Git-Pin
-  einschließlich `core_scripts`, optionales `cloud` mit `flux3` am gleichen Pin.
-- Hersteller-Treiber als `src/lerobot_robot_nexarm/bus.py` **bytegleich** kopiert.
-  SHA-256 beider Dateien:
+- Standalone distribution `lerobot_robot_nexarm`, exact LeRobot git pin
+  including `core_scripts`, optional `cloud` with `flux3` at the same pin.
+- Vendor driver copied **byte-identical** as `src/lerobot_robot_nexarm/bus.py`.
+  SHA-256 of both files:
   `d53a53ba1f61fa9584b203e25c30227a184a4de011b64d2ad4e0441b1c155b40`.
-  Vom Formatter ausgenommen, keine Änderungen an Protokoll, Timing oder Mapping.
-- Follower und Leader mit Host-Kalibrierung, Aktionssperre, ausdrücklich
-  freigegebenen Normalisierungs-/Torque-/Readback-Entscheidungen implementiert.
-  Leere Leader-Feedback-Features und fehlendes Hold-Opt-in bleiben erhalten.
-- Windows-YAMLs und README einschließlich Ports/Kameras, Kalibrierungsrichtung,
-  Modellvertrag, Bridge/Checksum/Port-busy/WSL und Pin-Bump vorhanden.
-- `uv sync` installiert neben dem Plugin tatsächlich LeRobot `0.7.1` aus dem
-  verlangten Git-Commit. Der Test prüft dessen `direct_url.json`, nicht nur eine
-  nominelle Versionsnummer. Bei der Installation fehlte upstream ein LFS-Testbild;
-  mit `GIT_LFS_SKIP_SMUDGE=1` wurde ausschließlich dessen Download übersprungen.
-  Die drei schreibgeschützten Quellbäume wurden nicht verändert.
-- Wheel-Bau erfolgreich: `dist/lerobot_robot_nexarm-0.1.0-py3-none-any.whl`.
-  Installierte Metadaten enthalten tatsächlich `Name: lerobot_robot_nexarm`.
-  Frischer Python-Prozess findet beide Configs über den unveränderten Upstream-
-  Scanner und erstellt beide Geräte über die Factories ohne `connect()`.
-  Alle drei YAMLs wurden gegen die echten CLI-Schemata am Pin geparst; beim
-  Inferenzschema wird nur das Laden einer kleinen Policy-Config gemockt.
-- Die vollständige hardwarefreie Testsuite besteht mit **109 Tests**; Ruff-Lint
-  und Formatprüfung bestehen ebenfalls. Echte Serial-Aufrufe sind in den Tests
-  standardmäßig gesperrt, die Gerätetests verwenden einen Byte-Stream-Mock.
+  Excluded from the formatter, no changes to protocol, timing or mapping.
+- Follower and leader implemented with host calibration, action lock and the explicitly
+  approved normalization/torque/readback decisions.
+  Empty leader feedback features and the missing hold opt-in are preserved.
+- Windows YAMLs and README present, including ports/cameras, calibration direction,
+  model contract, bridge/checksum/port busy/WSL and pin bump.
+- `uv sync` actually installs LeRobot `0.7.1` from the
+  required git commit next to the plugin. The test checks its `direct_url.json`, not just a
+  nominal version number. During installation an LFS test image was missing upstream;
+  with `GIT_LFS_SKIP_SMUDGE=1` only its download was skipped.
+  The three read-only source trees were not modified.
+- Wheel build successful: `dist/lerobot_robot_nexarm-0.1.0-py3-none-any.whl`.
+  The installed metadata actually contain `Name: lerobot_robot_nexarm`.
+  A fresh Python process finds both configs via the unmodified upstream
+  scanner and creates both devices via the factories without `connect()`.
+  All three YAMLs were parsed against the real CLI schemas at the pin; for the
+  inference schema only the loading of a small policy config is mocked.
+- The complete hardware-free test suite passes with **109 tests**; Ruff lint
+  and the format check pass as well. Real serial calls are blocked in the tests
+  by default; the device tests use a byte stream mock.
 
-**Offen sind ausschließlich die menschlichen Hardwarewerte und deren Abnahme:**
-aktuelle COM-Ports/Kameraindizes, reale nicht-wrappende Gelenkbereiche, Referenzpose,
-Greifer-offen/-geschlossen, `drive_mode` pro Gelenk und das tatsächliche Halten
-beim Verlassen der Bridge. Ebenso ist das Abschalten des zusätzlichen Readbacks
-erst nach Timing-Prüfung am Arm sinnvoll. Keine dieser Eigenschaften wurde mit
-einem echten Gerät getestet oder als bestätigt ausgegeben.
+**Only the human hardware values and their acceptance test remain open:**
+current COM ports/camera indices, real non-wrapping joint ranges, reference pose,
+gripper open/closed, `drive_mode` per joint and the actual holding
+when leaving the bridge. Likewise, disabling the additional readback only
+makes sense after a timing check on the arm. None of these properties was tested with
+a real device or reported as confirmed.
 
-## 10. Rückmeldung aus der menschlichen Einrichtung am 13.11.2026
+## 10. Feedback from the human setup on 2026-11-13
 
-Die lokale Teleoperate-YAML wurde vom Nutzer bereits auf Follower COM11 und
-Leader COM12 geändert; diese Änderung bleibt erhalten. Der vorgelegte Log zeigt
-eine Portöffnung auf COM11, dann einen Abbruch per KeyboardInterrupt im ersten
-Kalibrierdialog. Es wurde noch keine Referenzposition gelesen und keine neue
-Kalibrierung gespeichert. Der folgende Teleoperate-Versuch scheiterte deshalb
-an der fehlenden `calibration/follower/follower.json`, bevor der Leader-Port
-geöffnet wurde. Daraus folgt noch kein erfolgreicher CMD-96-Positionsvergleich.
+The local teleoperate YAML had already been changed by the user to follower COM11 and
+leader COM12; this change is kept. The submitted log shows
+a port opening on COM11, then an abort via KeyboardInterrupt in the first
+calibration dialog. No reference position was read yet and no new
+calibration was saved. The following teleoperate attempt therefore failed
+because of the missing `calibration/follower/follower.json`, before the leader port
+was opened. This does not yet imply a successful CMD 96 position comparison.
 
-Zusätzlich zeigt der Log trotz `--robot.cameras="{}"` weiterhin beide Kameras:
-Der CLI-Override hat das vorhandene YAML-Dictionary am Pin nicht geleert.
-Korrigiert durch eine separate `teleoperate_no_cameras.yaml` mit leerem Dictionary,
-geprüft gegen das echte CLI-Schema einschließlich COM11/COM12-Overrides.
-Keine Änderung am Upstream-Parser. Der Kalibrierdialog verweigert jetzt
-nichtleere Eingaben an seinen ENTER-Bestätigungsprompts, damit hineinkopierte
-Shell-Befehle keinen unbeabsichtigten Nullpunkt speichern. Die vorhandene
-Fehlerbereinigung lässt dabei Torque aus und verlässt die Follower-Bridge.
-Diese Änderungen werden ausschließlich mit Mocks geprüft; keine Agenten-Hardwarezugriffe.
+In addition, despite `--robot.cameras="{}"`, the log still shows both cameras:
+the CLI override did not empty the existing YAML dictionary at the pin.
+Fixed by a separate `teleoperate_no_cameras.yaml` with an empty dictionary,
+checked against the real CLI schema including COM11/COM12 overrides.
+No change to the upstream parser. The calibration dialog now refuses
+non-empty input at its ENTER confirmation prompts, so that pasted
+shell commands do not save an unintended zero point. The existing
+error cleanup leaves torque off and exits the follower bridge.
+These changes are checked exclusively with mocks; no agent hardware access.
 
-## 11. F3A-Cloud-Einrichtung, Rauchtest und Erkenntnisse aus der Doku (13.11.2026)
+## 11. F3A cloud setup, smoke test and findings from the docs (2026-11-13)
 
-Dieser Abschnitt dokumentiert die erste Inbetriebnahme von FLUX 3 Action (F3A) auf einer
-gemieteten Cloud-GPU, einen Rauchtest mit Dummy-Eingaben und die daraus folgenden
-Entscheidungen für Datensammlung, Training und Rollout. Der NexArm war an diesem Test
-nicht beteiligt; alle Werte stammen aus der Cloud-Instanz.
+This section documents the first bring-up of FLUX 3 Action (F3A) on a
+rented cloud GPU, a smoke test with dummy inputs and the resulting
+decisions for data collection, training and rollout. The NexArm was not involved
+in this test; all values come from the cloud instance.
 
-### 11.1 Cloud-Instanz
+### 11.1 Cloud instance
 
-| Eigenschaft | Wert |
+| Property | Value |
 | --- | --- |
-| Anbieter | vast.ai |
-| GPU | 1× NVIDIA RTX A6000, 49 140 MiB |
-| Standort | Rumänien |
-| Treiber / CUDA | 580.178.04 / CUDA 13.0 (abwärtskompatibel zu den cu128-Wheels) |
-| Speicherplatz | 120 GB (`overlay`, `/`) |
+| Provider | vast.ai |
+| GPU | 1× NVIDIA RTX A6000, 49,140 MiB |
+| Location | Romania |
+| Driver / CUDA | 580.178.04 / CUDA 13.0 (backward compatible with the cu128 wheels) |
+| Disk space | 120 GB (`overlay`, `/`) |
 | Image | `nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04` |
-| Kosten | ca. 0,51–0,56 $/h laufend, Speicher und Bandbreite separat |
-| Instanz-ID | 60441095 |
+| Cost | approx. $0.51–0.56/h while running, storage and bandwidth separate |
+| Instance ID | 60441095 |
 
-Verwaltung über die vast.ai-Python-SDK mit kleinen Skripten (Suchen, Mieten, Status,
-Löschen). Der API-Key liegt in einer gitignorierten `.env` bzw. über `vastai set api-key`
-lokal, nie im Repo.
+Managed via the vast.ai Python SDK with small scripts (search, rent, status,
+delete). The API key is kept locally in a gitignored `.env` or via `vastai set api-key`,
+never in the repo.
 
-Erfahrungen aus der Einrichtung:
+Lessons from the setup:
 
-- Der Speicherplatz muss beim Mieten explizit gesetzt werden (`disk=120`). Die erste
-  Instanz lief mit dem Default von 32 GB; das reicht für Umgebung plus Gewichte (ca. 25 GB)
-  nicht und lässt sich nachträglich nicht vergrößern. Sie wurde gelöscht.
-- Bei über die SDK erstellten Instanzen wurde der im Account hinterlegte SSH-Schlüssel
-  nicht automatisch übernommen. Abhilfe: `vastai attach ssh <INSTANZ-ID> "<public key>"`.
-- Hosts in Festlandchina meiden: Hugging Face ist dort nicht erreichbar. Ebenso meiden:
-  CMP-170HX-Mining-Karten und umgebaute 48-GB-RTX-4090.
-- Für Offline-Tests und Training ist der Standort egal. Für Live-Sessions mit dem Arm
-  später einen Host in Asien wählen (Latenz zum Labor in Shenzhen).
-- Auf der Instanz wird ein eigener Hugging-Face-Token nur mit Leserechten verwendet und
-  nach dem Projekt gelöscht. Der zwischenzeitlich im Chat sichtbare vast.ai-API-Key
-  wird erneuert.
-- Nicht genutzte Instanzen stoppen (`vastai stop instance <ID>`): GPU-Kosten entfallen,
-  Speicher wird weiter berechnet, Umgebung und Gewichte bleiben erhalten.
+- The disk space must be set explicitly when renting (`disk=120`). The first
+  instance ran with the default of 32 GB; that is not enough for the environment plus weights (approx. 25 GB)
+  and cannot be enlarged afterwards. It was deleted.
+- For instances created via the SDK, the SSH key stored in the account
+  was not applied automatically. Workaround: `vastai attach ssh <INSTANCE-ID> "<public key>"`.
+- Avoid hosts in mainland China: Hugging Face is not reachable there. Also avoid:
+  CMP 170HX mining cards and modified 48 GB RTX 4090s.
+- For offline tests and training the location does not matter. For live sessions with the arm,
+  later choose a host in Asia (latency to the lab in Shenzhen).
+- On the instance, a separate Hugging Face token with read rights only is used and
+  deleted after the project. The vast.ai API key that was temporarily visible in the chat
+  will be renewed.
+- Stop unused instances (`vastai stop instance <ID>`): GPU costs stop,
+  storage continues to be billed, environment and weights are kept.
 
-### 11.2 Installation auf der Instanz
+### 11.2 Installation on the instance
 
-Exakt nach der BFL-Anleitung „SO-101 with LeRobot“, aber am Projekt-Pin:
+Exactly following the BFL guide "SO-101 with LeRobot", but at the project pin:
 
-- LeRobot geklont und auf `2f05d8f64d62a865c368a9fdf0ba3d8423e28035` ausgecheckt
-  (gleicher Pin wie das Plugin; nicht der jeweils neueste `main`).
+- Cloned LeRobot and checked out `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`
+  (same pin as the plugin; not whatever the latest `main` is).
 - `uv venv --python 3.12`
-- `torch==2.11.0`, `torchvision==0.26.0` aus dem cu128-Index
+- `torch==2.11.0`, `torchvision==0.26.0` from the cu128 index
 - `uv pip install -e '.[training,flux3,peft,diffusion]'`
 - `natten==0.21.6+torch2110cu128`
-- `ffmpeg` per apt
+- `ffmpeg` via apt
 
-Prüfung: `2.11.0+cu128 True NVIDIA RTX A6000`.
+Check: `2.11.0+cu128 True NVIDIA RTX A6000`.
 
-Das eigenständige BFL-Repo `flux-action` wird für den LoRA-Weg nicht benötigt (siehe 11.6).
+The standalone BFL repo `flux-action` is not needed for the LoRA route (see 11.6).
 
-### 11.3 Modellpakete
+### 11.3 Model packages
 
-| Paket | Revision | Umfang |
+| Package | Revision | Scope |
 | --- | --- | --- |
-| `black-forest-labs/flux-3-action-so101` | `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849` | Policy, gespeicherte Prozessoren, Statistiken, ca. 13,9 GB |
-| `black-forest-labs/flux-3-action-base` | `62878e2925e59b7a89ec14463ce89932624c490d` | nur `video_vae.safetensors` und `text_encoder/*`, ca. 11,4 GB |
+| `black-forest-labs/flux-3-action-so101` | `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849` | Policy, stored processors, statistics, approx. 13.9 GB |
+| `black-forest-labs/flux-3-action-base` | `62878e2925e59b7a89ec14463ce89932624c490d` | only `video_vae.safetensors` and `text_encoder/*`, approx. 11.4 GB |
 
-Beide Repos sind zugangsbeschränkt und brauchen jeweils eine eigene Freigabe auf
-Hugging Face. Die Freigabe für das SO-101-Paket gilt nicht automatisch für das Basismodell.
+Both repos are gated and each needs its own approval on
+Hugging Face. Approval for the SO-101 package does not automatically apply to the base model.
 
-Ausgelesene Konfiguration des SO-101-Pakets:
+Configuration read from the SO-101 package:
 
 ```
 camera_keys:    ['observation.images.scene', 'observation.images.wrist']
@@ -714,999 +713,997 @@ chunk_size:     42
 n_action_steps: 32
 ```
 
-**Wichtiger Abgleich:** Die Vertragsprüfung in Abschnitt 8 lief gegen die Revision
-`e2584b2698e3b88368854976e354af87ec9893c6`. Die BFL-Doku und der Download auf der
-Instanz verwenden `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849`. Bis zur erneuten Prüfung
-ist offen, ob Einheiten, Gelenkreihenfolge und Quantile in beiden Revisionen identisch
-sind. Siehe offene Punkte in 11.8.
+**Important cross-check:** the contract check in section 8 ran against revision
+`e2584b2698e3b88368854976e354af87ec9893c6`. The BFL docs and the download on the
+instance use `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849`. Until it is checked again,
+it is open whether units, joint order and quantiles are identical in both revisions.
+See the open items in 11.8.
 
-### 11.4 Rauchtest
+### 11.4 Smoke test
 
-Skript `smoke_test.py` (ins Repo übernehmen unter `scripts/cloud/smoke_test.py`):
+Script `smoke_test.py` (to be added to the repo under `scripts/cloud/smoke_test.py`):
 
-- Config aus `models/flux-3-action-so101` laden, `video_vae_id` und `text_encoder_id`
-  auf die lokalen Dateien in `models/flux-3-action-base` setzen, `device=cuda`.
-- `Flux3Policy.from_pretrained(...)` und `make_pre_post_processors(...)` wie im
-  Inferenzbeispiel der Integrations-Doku.
-- Dummy-Beobachtung: zwei Zufallsbilder 3×480×640 als `scene` und `wrist`,
-  Zustand `[0, 0, 0, 0, 0, 50]` (fünf Gelenke in Grad, Greifer 50 %),
-  Instruktion `"pick up the blue block"`.
-- Drei Steuertakte mit `post(policy.select_action(pre(obs)))`, Zeitmessung mit
-  `torch.cuda.synchronize()`, Spitzenspeicher mit `torch.cuda.max_memory_allocated()`.
-- Danach Policy und Prozessoren zurücksetzen, Text-Encoder (Qwen) per
-  `policy.frozen.text_encoder.cpu()` auf die CPU verschieben, Messung wiederholen.
+- Load the config from `models/flux-3-action-so101`, set `video_vae_id` and `text_encoder_id`
+  to the local files in `models/flux-3-action-base`, `device=cuda`.
+- `Flux3Policy.from_pretrained(...)` and `make_pre_post_processors(...)` as in the
+  inference example of the integration docs.
+- Dummy observation: two random images 3×480×640 as `scene` and `wrist`,
+  state `[0, 0, 0, 0, 0, 50]` (five joints in degrees, gripper 50 %),
+  instruction `"pick up the blue block"`.
+- Three control steps with `post(policy.select_action(pre(obs)))`, timing with
+  `torch.cuda.synchronize()`, peak memory with `torch.cuda.max_memory_allocated()`.
+- Then reset the policy and processors, move the text encoder (Qwen) to the CPU via
+  `policy.frozen.text_encoder.cpu()`, repeat the measurement.
 
-Ergebnisse:
+Results:
 
-| Messgröße | Text-Encoder auf GPU | Text-Encoder auf CPU |
+| Metric | Text encoder on GPU | Text encoder on CPU |
 | --- | ---: | ---: |
-| Laden (einmalig) | 83,1 s | – |
-| Speicher nach dem Laden | 23,6 GiB | – |
-| Takt 0 (Planung eines Chunks) | 2,764 s | 2,018 s |
-| Takt 1 und 2 (aus der Warteschlange) | 0,005–0,006 s | 0,006 s |
-| Spitzenspeicher während Inferenz | 24,2 GiB | 15,9 GiB |
+| Loading (one-time) | 83.1 s | – |
+| Memory after loading | 23.6 GiB | – |
+| Step 0 (planning a chunk) | 2.764 s | 2.018 s |
+| Steps 1 and 2 (from the queue) | 0.005–0.006 s | 0.006 s |
+| Peak memory during inference | 24.2 GiB | 15.9 GiB |
 
-Ausgegebene Aktionen (Auszug):
+Output actions (excerpt):
 
 ```
-Takt 0: [-0.096,  0.260,  0.384, -0.144,  0.027, 44.288]
-Takt 1: [-0.156,  0.673,  0.792, -0.124,  0.014, 43.073]
-Takt 2: [-0.211,  1.229,  1.371,  0.063, -0.104, 39.871]
+Step 0: [-0.096,  0.260,  0.384, -0.144,  0.027, 44.288]
+Step 1: [-0.156,  0.673,  0.792, -0.124,  0.014, 43.073]
+Step 2: [-0.211,  1.229,  1.371,  0.063, -0.104, 39.871]
 ```
 
-Bewertung:
+Assessment:
 
-- Die Pipeline aus Laden, Preprocessing, Policy und Postprocessing läuft fehlerfrei.
-- Jede Aktion hat sechs Werte in der erwarteten Konvention: fünf Gelenke in Grad mit
-  kleinen, gleichmäßigen Änderungen pro Takt, Greifer im Bereich von ca. 40–44 %.
-- Beide Durchläufe liefern identische Werte. Die Vorhersage ist mit diesem Setup
-  reproduzierbar, was spätere Vergleiche erleichtert.
-- Takt 0 im ersten Durchlauf enthält zusätzlich das einmalige Kodieren der Instruktion
-  und das Aufwärmen der GPU. Die realistische Planungszeit auf der A6000 liegt eher bei
-  ca. 2 s pro Chunk.
-- Die Bilder sind Zufallsrauschen. Die Aktionen sagen inhaltlich nichts über die
-  Eignung für den NexArm aus.
+- The pipeline of loading, preprocessing, policy and postprocessing runs without errors.
+- Each action has six values in the expected convention: five joints in degrees with
+  small, even changes per step, gripper in the range of approx. 40–44 %.
+- Both runs produce identical values. The prediction is reproducible with this setup,
+  which makes later comparisons easier.
+- Step 0 in the first run additionally includes the one-time encoding of the instruction
+  and the GPU warm-up. The realistic planning time on the A6000 is closer to
+  approx. 2 s per chunk.
+- The images are random noise. The actions say nothing about the
+  suitability for the NexArm in terms of content.
 
-Folgerungen:
+Conclusions:
 
-- **Speicher:** Eine RTX 5090 mit 32 GB reicht, auch mit Text-Encoder auf der GPU.
-  Eine Karte mit 24 GB ist beim Laden (23,6 GiB Spitze) zu knapp, da das Verschieben
-  des Text-Encoders laut Doku den Spitzenwert beim Laden nicht senkt.
-- **Ablauf am Arm (synchron):** ca. 1,07 s Bewegung (32 Aktionen bei 30 Hz), dann ca. 2 s
-  Pause zum Neuplanen, bei Cloud-Betrieb zusätzlich die Netzwerklatenz. Für Tests
-  ausreichend; schneller mit neuerer GPU (L40S, RTX 5090) und mit
-  `--policy.compile_model=true` (noch nicht getestet).
-- Mit einer lokalen RTX 5090 am Arm wäre der Standard-Runner `lerobot-rollout` direkt
-  nutzbar und die Cloud-Brücke (11.5) entbehrlich.
+- **Memory:** an RTX 5090 with 32 GB is enough, even with the text encoder on the GPU.
+  A card with 24 GB is too tight when loading (23.6 GiB peak), because according to the docs
+  moving the text encoder does not lower the peak during loading.
+- **Flow at the arm (synchronous):** approx. 1.07 s of motion (32 actions at 30 Hz), then approx. 2 s
+  pause for replanning, plus network latency in cloud operation. Sufficient for tests;
+  faster with a newer GPU (L40S, RTX 5090) and with
+  `--policy.compile_model=true` (not tested yet).
+- With a local RTX 5090 at the arm, the standard runner `lerobot-rollout` would be directly
+  usable and the cloud bridge (11.5) would be unnecessary.
 
-### 11.5 Erkenntnisse aus der Integrations-Doku (`docs/source/flux3.mdx`)
+### 11.5 Findings from the integration docs (`docs/source/flux3.mdx`)
 
-**Inferenz und Zustand der Prozessoren**
+**Inference and processor state**
 
-- Pro Steuertakt läuft eine Beobachtung durch Preprocessor, `select_action` und
-  Postprocessor. Die Policy plant intern einen Chunk und gibt pro Takt eine Aktion
-  aus der Warteschlange zurück.
-- Die Prozessoren sind zustandsbehaftet. Das Modell sagt für die fünf Armgelenke Deltas
-  voraus (`action_representation: delta`), der Greifer bleibt absolut. Der Postprocessor
-  integriert die Deltas zu absoluten Befehlen: Der erste Befehl einer Episode orientiert
-  sich am gemessenen Zustand, jeder weitere am vorherigen Befehl.
-- Policy und beide Prozessoren müssen an jeder Episodengrenze und nach manuellem
-  Eingreifen zurückgesetzt werden. Der synchrone LeRobot-Runner macht das selbst.
+- For each control step, one observation passes through the preprocessor, `select_action` and
+  the postprocessor. The policy internally plans a chunk and returns one action per step
+  from the queue.
+- The processors are stateful. The model predicts deltas for the five arm joints
+  (`action_representation: delta`), the gripper stays absolute. The postprocessor
+  integrates the deltas into absolute commands: the first command of an episode is based
+  on the measured state, every further one on the previous command.
+- The policy and both processors must be reset at every episode boundary and after manual
+  intervention. The synchronous LeRobot runner does this itself.
 
-**Kein asynchroner Betrieb**
+**No asynchronous operation**
 
-- Laut Doku wird RTC bzw. asynchrone Inferenz für F3A nicht unterstützt. LeRobots
-  eigener Policy-Server mit asynchroner Inferenz fällt damit für die Cloud-Anbindung aus.
+- According to the docs, RTC or asynchronous inference is not supported for F3A. LeRobot's
+  own policy server with asynchronous inference is therefore ruled out for the cloud connection.
 
-**Konsequenz: Design der Cloud-Brücke (noch umzusetzen)**
+**Consequence: design of the cloud bridge (still to be implemented)**
 
-- Eine Anfrage pro Steuertakt über das Internet ist zu langsam (30 Roundtrips pro
-  Sekunde mit zwei Bildern).
-- Die Doku beschreibt eine Chunk-Vorhersage mit `predict_action_chunk`, bei der der
-  zuletzt gesendete Befehl als `observation.command_history` mitgegeben wird. Er dient
-  als Anker für die Integration der Deltas, ohne in die Konditionierung des Modells
-  einzugehen.
-- Geplantes Design: Der lokale Client schickt nur beim Neuplanen Bilder, Gelenkwerte und
-  den letzten gesendeten Befehl. Der Server führt Preprocessing, Chunk-Vorhersage und
-  Postprocessing aus und liefert 32 absolute Befehle zurück. Der Client führt sie mit
-  30 Hz aus. Der Server hält keinen Zustand zwischen Anfragen, was ihn robust gegen
-  Verbindungsabbrüche macht.
-- Vor der Umsetzung im gepinnten Code (`processor_flux3.py`) prüfen, ob der
-  Postprocessor einen ganzen Chunk korrekt in einem Schritt integriert oder ob er
-  schrittweise pro Aktion aufgerufen werden muss.
+- One request per control step over the internet is too slow (30 round trips per
+  second with two images).
+- The docs describe a chunk prediction with `predict_action_chunk`, where the
+  last sent command is passed along as `observation.command_history`. It serves
+  as the anchor for integrating the deltas, without entering the conditioning of the
+  model.
+- Planned design: the local client sends images, joint values and the last sent command
+  only when replanning. The server runs preprocessing, chunk prediction and
+  postprocessing and returns 32 absolute commands. The client executes them at
+  30 Hz. The server keeps no state between requests, which makes it robust against
+  connection drops.
+- Before implementing, check in the pinned code (`processor_flux3.py`) whether the
+  postprocessor correctly integrates a whole chunk in one step or whether it has to be
+  called step by step per action.
 
-**Speicher**
+**Memory**
 
-- `policy.frozen.text_encoder.cpu()` verschiebt etwa 8,3 GiB auf die CPU. Nicht
-  zwischengespeicherte Instruktionen werden dann langsamer kodiert, ihre Embeddings
-  aber gecacht. Ein späteres `policy.to(...)` holt den Text-Encoder zurück auf die GPU.
+- `policy.frozen.text_encoder.cpu()` moves about 8.3 GiB to the CPU. Instructions that are not
+  cached are then encoded more slowly, but their embeddings
+  are cached. A later `policy.to(...)` brings the text encoder back to the GPU.
 
-### 11.6 Embodiment-Frage und Entscheidung
+### 11.6 Embodiment question and decision
 
-Der Doku-Abschnitt „Training other embodiments“ sagt: Für Roboter ohne eigenen
-Checkpoint startet man vom Basismodell im eigenständigen Repo `flux-action` und definiert
-eigene Action- und Conditioning-Heads, Kameralayout, Aktionsrepräsentation und
-Normalisierung. Gleiche Dimensionen allein machen die Heads eines anderen Roboters nicht
-wiederverwendbar.
+The docs section "Training other embodiments" says: for robots without their own
+checkpoint, you start from the base model in the standalone repo `flux-action` and define
+your own action and conditioning heads, camera layout, action representation and
+normalization. Equal dimensions alone do not make another robot's heads
+reusable.
 
-Für den NexArm bedeutet das: Die Nutzung des SO-101-Checkpoints mit NexArm-Daten in
-SO-101-Konvention ist nicht der offiziell vorgesehene Weg. Beim LoRA-Rezept werden die
-Action- und Conditioning-Heads allerdings vollständig mittrainiert, was den Abstand
-teilweise auffangen kann.
+For the NexArm this means: using the SO-101 checkpoint with NexArm data in the
+SO-101 convention is not the officially intended route. With the LoRA recipe, however, the
+action and conditioning heads are fully trained as well, which can partially compensate
+for the gap.
 
-**Entscheidung:** Das Projekt verwendet ausschließlich LoRA auf dem SO-101-Checkpoint.
-Volles Finetuning oder eigene Heads über `flux-action` sind nicht vorgesehen. Das
-Risiko, dass der Embodiment-Abstand zu groß ist, ist bekannt. Es wird anhand des
-Offline-Tests, des Zero-Shot-Tests und der ersten LoRA-Ergebnisse am Entscheidungspunkt
-(ca. Mitte Dezember) bewertet. Als Rückfallebene für das RL-Projekt dient eine kleinere
-Policy (z. B. ACT oder SmolVLA) mit derselben Infrastruktur.
+**Decision:** the project uses LoRA on the SO-101 checkpoint exclusively.
+Full fine-tuning or own heads via `flux-action` are not planned. The
+risk that the embodiment gap is too large is known. It is assessed based on the
+offline test, the zero-shot test and the first LoRA results at the decision point
+(approx. mid-December). A smaller policy (e.g. ACT or SmolVLA) with the same infrastructure
+serves as the fallback for the RL project.
 
-### 11.7 Vorgaben für Datensammlung, Training und Rollout
+### 11.7 Requirements for data collection, training and rollout
 
-**Kameras**
+**Cameras**
 
-- Der Checkpoint erwartet `observation.images.scene` (feste Szenenkamera) und
-  `observation.images.wrist` (Handgelenkkamera). Ältere Bezeichnungen wie `top` oder
-  `front` beschreiben dieses Paket nicht.
-- **Entscheidung:** Die feste Kamera heißt in den NexArm-YAMLs ab sofort `scene`
-  statt `front`, und zwar vor der ersten Datenaufnahme. Damit entfällt eine spätere
+- The checkpoint expects `observation.images.scene` (fixed scene camera) and
+  `observation.images.wrist` (wrist camera). Older names such as `top` or
+  `front` do not describe this package.
+- **Decision:** from now on, the fixed camera is called `scene` instead of `front`
+  in the NexArm YAMLs, and this happens before the first data recording. This removes the need for a later
   `rename_map`.
-- Jedes Bild wird auf 256×256 verkleinert und zu einem 512×256-Bild zusammengesetzt:
-  Szene links, Handgelenk rechts. Die 640×480-Bilder werden dabei auf ein Quadrat
-  gestaucht; das ist unkritisch, solange Training und Einsatz identisch sind.
-- Eine `rename_map` ändert nur Schlüssel und erkennt keine physisch vertauschte Kamera.
-  Vor jeder Session das zusammengesetzte Bild prüfen. USB-Kabel der Kameras beschriften,
-  weil sich Indizes beim Umstecken ändern können.
-- Die Szenenkamera wird starr montiert und bewegt sich zwischen Datensammlung und
-  Einsatz nicht. Ganzer Arbeitsbereich und Arm im Bild, konstantes Licht, kein
-  Gegenlicht, keine Menschen im Bild.
+- Each image is downscaled to 256×256 and combined into a 512×256 image:
+  scene on the left, wrist on the right. The 640×480 images are squashed into a square
+  in the process; this is uncritical as long as training and deployment are identical.
+- A `rename_map` only changes keys and does not detect a physically swapped camera.
+  Check the combined image before every session. Label the cameras' USB cables,
+  because indices can change when replugging.
+- The scene camera is mounted rigidly and does not move between data collection and
+  deployment. The whole workspace and the arm in the image, constant lighting, no
+  backlight, no people in the image.
 
-**Datensatz**
+**Dataset**
 
-- LeRobot-v3-Datensatz mit 30 Hz, sechs absoluten kommandierten Aktionen, sechs
-  gemessenen Zustandswerten und einer Instruktion pro Episode.
-- Gelenkreihenfolge: shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll,
-  gripper. Armgelenke in Grad, Greifer in Prozent. Das Plugin liefert genau das; keine
-  zweite Normalisierung einbauen.
-- Die Roboter-ID und Kalibrierung bei der Aufnahme müssen später beim Rollout identisch
-  sein.
-- Referenzgröße: BFL nutzte für „put the blue box into the container“ etwa 200
-  teleoperierte Demos. Planung: 100–200 Demos pro Aufgabenvariante.
-- Instruktionen auf Englisch, kurz und pro Aufgabe immer gleich formuliert.
+- LeRobot v3 dataset at 30 Hz, six absolute commanded actions, six
+  measured state values and one instruction per episode.
+- Joint order: shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll,
+  gripper. Arm joints in degrees, gripper in percent. The plugin delivers exactly that; do not build in a
+  second normalization.
+- The robot ID and calibration used during recording must be identical later during rollout.
+- Reference size: for "put the blue box into the container", BFL used about 200
+  teleoperated demos. Plan: 100–200 demos per task variant.
+- Instructions in English, short and always phrased the same way per task.
 
-**Training (Preset `examples/flux3/lora.json`)**
+**Training (preset `examples/flux3/lora.json`)**
 
-- Policy-Pfad auf `models/flux-3-action-so101`, Encoder per
-  `--policy.video_vae_id` und `--policy.text_encoder_id` auf `models/flux-3-action-base`.
-- Vor dem Start prüfen: Rang und Alpha 32, Lernraten 1e-4 (Adapter) und 5e-4 (Heads),
-  BF16, Gradient Checkpointing, EMA-Decay 0,999.
-- Die Normalisierungsstatistiken des Pakets bleiben fix. Andere Statistiken würden eine
-  eigens vorbereitete Basis mit passenden Prozessoren erfordern.
-- `steps` zählt Mikroschritte: Bei Batch 2 und Akkumulation 4 entsprechen
-  10 000 Schritte nur 2 500 Optimizer-Updates.
-- Neue Adapter entstehen über die `peft`-Sektion der Config. `--policy.use_peft=true`
-  dient nur zum Laden eines vorhandenen Adapters.
-- Fürs Training eine Karte mit 80 GB (A100) einplanen; Spitzenspeicher dort messen.
-- Nach dem Training `pretrained_model` und `pretrained_model_ema` mit denselben
-  Aufgaben, Startlagen und Einstellungen am Arm vergleichen. EMA ist nicht automatisch
-  besser.
+- Policy path to `models/flux-3-action-so101`, encoders via
+  `--policy.video_vae_id` and `--policy.text_encoder_id` to `models/flux-3-action-base`.
+- Check before starting: rank and alpha 32, learning rates 1e-4 (adapter) and 5e-4 (heads),
+  BF16, gradient checkpointing, EMA decay 0.999.
+- The package's normalization statistics stay fixed. Other statistics would require a
+  specially prepared base with matching processors.
+- `steps` counts micro-steps: with batch 2 and accumulation 4,
+  10,000 steps correspond to only 2,500 optimizer updates.
+- New adapters are created via the `peft` section of the config. `--policy.use_peft=true`
+  is only used to load an existing adapter.
+- Plan on an 80 GB card (A100) for training; measure the peak memory there.
+- After training, compare `pretrained_model` and `pretrained_model_ema` on the arm with the same
+  tasks, start positions and settings. EMA is not automatically
+  better.
 
 **Rollout**
 
-- Synchroner Runner (`--strategy.type=base --inference.type=sync`), Modell und Arm auf
-  derselben Maschine. Für die Cloud-GPU wird die Brücke aus 11.5 benötigt.
-- Vor jedem Rollout beide Live-Kamerabilder prüfen. Koordinatenlimits in der
-  Hiwonder-Software setzen, reduzierte Geschwindigkeit, eine Person am Netzschalter.
+- Synchronous runner (`--strategy.type=base --inference.type=sync`), model and arm on
+  the same machine. For the cloud GPU, the bridge from 11.5 is needed.
+- Check both live camera images before every rollout. Set coordinate limits in the
+  Hiwonder software, reduced speed, one person at the power switch.
 
-### 11.8 Offene Punkte und nächste Schritte
+### 11.8 Open items and next steps
 
-1. Kameranamen in `teleoperate.yaml`, `record.yaml` und `inference.yaml` von `front`
-   auf `scene` umstellen, vor der ersten Aufnahme.
-2. `scripts/inspect_checkpoint_contract.py` gegen die Revision
-   `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849` erneut ausführen und bestätigen, dass
-   Einheiten, Gelenkreihenfolge und Quantile mit Abschnitt 8 übereinstimmen.
-   Abweichungen hier dokumentieren.
-3. Hardware-Abnahme fortsetzen (siehe Abschnitt 10): Kalibrierung mit SO-101-Referenzpose,
-   Bereiche, Greiferrichtung, Vorzeichen pro Gelenk, Torque-Verhalten beim Verlassen der
-   Bridge, Teleoperation, Timing der Schleife.
-4. Zehn Test-Episoden aufnehmen, im Visualizer prüfen und als privaten Datensatz auf
-   Hugging Face hochladen.
-5. Offline-Test auf der Instanz: F3A auf den eigenen Episoden, vorhergesagte gegen
-   tatsächliche Befehle. Erster belastbarer Hinweis auf den Embodiment-Abstand.
-6. Cloud-Brücke nach 11.5 implementieren (Server auf der Instanz, Client am Laptop),
-   nach Prüfung des Postprocessor-Verhaltens bei ganzen Chunks.
-7. Zero-Shot-Test am echten Arm: „pick up the blue block“ gegen „pick up the red block“,
-   je zehn Versuche, mit Sicherheitsvorkehrungen.
-8. `--policy.compile_model=true` testen und die Planungszeit erneut messen.
-9. `smoke_test.py` unter `scripts/cloud/` ins Repo übernehmen.
-10. Klären, ob im Labor oder in der Gruppe eine RTX 5090 verfügbar ist. Damit entfiele
-    die Cloud-Brücke für den Rollout.
+1. Switch the camera names in `teleoperate.yaml`, `record.yaml` and `inference.yaml` from `front`
+   to `scene`, before the first recording.
+2. Rerun `scripts/inspect_checkpoint_contract.py` against revision
+   `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849` and confirm that
+   units, joint order and quantiles match section 8.
+   Document any differences here.
+3. Continue the hardware acceptance test (see section 10): calibration with the SO-101 reference pose,
+   ranges, gripper direction, sign per joint, torque behavior when leaving the
+   bridge, teleoperation, loop timing.
+4. Record ten test episodes, check them in the visualizer and upload them as a private dataset to
+   Hugging Face.
+5. Offline test on the instance: F3A on our own episodes, predicted versus
+   actual commands. First reliable indication of the embodiment gap.
+6. Implement the cloud bridge per 11.5 (server on the instance, client on the laptop),
+   after checking the postprocessor behavior with whole chunks.
+7. Zero-shot test on the real arm: "pick up the blue block" versus "pick up the red block",
+   ten attempts each, with safety precautions.
+8. Test `--policy.compile_model=true` and measure the planning time again.
+9. Add `smoke_test.py` under `scripts/cloud/` to the repo.
+10. Clarify whether an RTX 5090 is available in the lab or in the group. That would remove
+    the need for the cloud bridge for the rollout.
+## 12. Missing range of motion during follower calibration
 
-## 12. Fehlender Bewegungsbereich bei der Follower-Kalibrierung
+After the measurement sections on 2026-11-13, the user reports an abort during
+range validation of `shoulder_pan`. The driver clamps raw values to 0..4095
+and the recorder keeps Min <= Max; in this flow the error therefore means
+Min == Max, i.e. no recorded change in value at the base. The concrete raw value
+was not shown in the original log. The cause (joint not moved, still blocked,
+different port/arm assignment or unchanged firmware feedback) is therefore not
+yet clarified. No valid new JSON was saved. In particular, torque-off is not
+confirmed by the hardware.
 
-Der Nutzer meldet nach den Messabschnitten am 13.11.2026 einen Abbruch bei der
-Bereichsvalidierung von `shoulder_pan`. Der Treiber begrenzt Rohwerte auf
-0..4095 und der Recorder hält Min <= Max; in diesem Ablauf bedeutet der Fehler
-deshalb Min == Max, also keine erfasste Wertänderung der Basis. Der konkrete
-Rohwert wurde im ursprünglichen Log nicht angezeigt. Die Ursache (Gelenk nicht
-bewegt, weiterhin blockiert, andere Port-/Armzuordnung oder unveränderte
-Firmware-Rückmeldung) ist damit noch nicht geklärt. Keine gültige neue JSON
-wurde gespeichert. Insbesondere wird Torque-off nicht von der Hardware bestätigt.
+The dialog now shows the reference raw values and, during each measurement
+section, `raw`, `min`, `max` of the selected joint, throttled to at most five
+updates per second. At the end of a section its range is printed. If Min == Max,
+it aborts immediately with the concrete value instead of letting five more joints
+be measured. The validation error message also contains the value. No limits
+guessed or approved, no protocol commands changed; error cleanup and the
+calibration requirement remain in place. Verified exclusively with mocks, no agent
+connection to the real arm.
 
-Der Dialog zeigt jetzt die Referenz-Rohwerte und während jedes Messabschnitts
-`raw`, `min`, `max` des gewählten Gelenks, gedrosselt auf maximal fünf Anzeigen
-pro Sekunde. Am Abschnittsende wird dessen Bereich ausgegeben. Bei Min == Max
-wird sofort mit dem konkreten Wert abgebrochen, statt fünf weitere Gelenke
-vermessen zu lassen. Die Validierungsfehlermeldung enthält ebenfalls den Wert.
-Keine Grenzwerte geraten oder freigegeben, keine Protokollbefehle geändert;
-Fehlerbereinigung und Kalibrierungspflicht bleiben bestehen. Prüfung ausschließlich
-mit Mocks, keine Agentenverbindung zum realen Arm.
+Subsequent human attempt at 12:10 on COM11: reference raw values
+`[2040, 697, 1215, 2433, 672, 1192]`. The user reports being able to turn the base
+by hand; the measurement section nevertheless yields `shoulder_pan` Min=Max=2040.
+A serial reply is therefore present, but an updated measurement of the joint that
+was actually moved has not yet been demonstrated. Next, determine the COM assignment
+unambiguously by unplugging the USB of exactly the arm that was moved; the previous
+assignment COM11=follower / COM12=leader had not yet been physically confirmed.
+After that, compare against Hiwonder's position display if needed.
 
-Nachfolgender menschlicher Versuch um 12:10 Uhr auf COM11: Referenz-Rohwerte
-`[2040, 697, 1215, 2433, 672, 1192]`. Der Nutzer berichtet, die Basis von Hand
-drehen zu können; der Messabschnitt liefert dennoch `shoulder_pan` Min=Max=2040.
-Eine Serial-Antwort liegt damit vor, eine aktualisierte Messung des tatsächlich
-bewegten Gelenks ist noch nicht nachgewiesen. Als nächstes die COM-Zuordnung
-durch USB-Abziehen genau des bewegten Arms eindeutig feststellen; die bisherige
-Zuordnung COM11=Follower / COM12=Leader war noch nicht physisch bestätigt.
-Danach gegebenenfalls gegen Hiwonders Positionsanzeige vergleichen.
+Additional hardware question: the gripper value read, 1192, is three ticks below
+the specified raw range `[1195,2833]`. Is this a feedback tolerance at the
+end point, a different device assignment or a different actual range?
+Do not implement a tolerance, a different limit or an artificial calibration
+before this is clarified on the correct arm. The existing write limits remain in place.
 
-Zusätzliche Hardwarefrage: Der gelesene Greiferwert 1192 liegt drei Ticks unter
-dem vorgegebenen Rohbereich `[1195,2833]`. Ist das eine Rückmeldetoleranz am
-Endpunkt, eine andere Gerätezuteilung oder ein abweichender tatsächlicher Bereich?
-Keine Toleranz, andere Grenze oder künstliche Kalibrierung implementieren,
-bevor das am richtigen Arm geklärt ist. Die vorhandenen Schreibgrenzen bleiben bestehen.
+Port assignment via human USB unplug test: after unplugging exactly the arm that
+had been moved, COM12 disappears; the plain port enumeration shows only COM11.
+The moved arm is therefore COM12, while the previous calibration attempts read
+COM11. Whether the unplugged arm is the intended follower or leader still has
+to be confirmed; the functional roles are not derived from this unplug test
+alone. No automatic swapping of the device configuration and no new serial
+connection by the agent.
 
-Portzuordnung per menschlichem USB-Abziehtest: Nach Abziehen genau des zuvor
-bewegten Arms verschwindet COM12; die reine Portenumeration zeigt nur noch COM11.
-Der bewegte Arm ist damit COM12, während die bisherigen Kalibrierungsversuche
-COM11 ausgelesen haben. Ob der abgezogene Arm der beabsichtigte Follower oder
-Leader ist, muss noch bestätigt werden; die funktionalen Rollen werden aus
-diesem Abziehtest allein nicht abgeleitet. Keine automatische Vertauschung der
-Gerätekonfiguration und keine neue Serial-Verbindung durch den Agenten.
+The user then confirms that the unplugged arm is the task arm and not the
+hand-guided control arm. The confirmed assignment is therefore:
+**follower COM12, leader COM11**. The local `teleoperate.yaml` and the
+invocation examples for the camera-free test were corrected accordingly.
+The earlier constant values and the gripper value 1192 therefore came from the
+leader while the follower was being moved. They do not demonstrate a deviation of
+the follower gripper range. Calibration of the actual follower on COM12
+and the position comparison are still pending.
 
-Der Nutzer bestätigt anschließend, dass der abgezogene Arm der Aufgabenarm und
-nicht der von Hand geführte Steuerarm ist. Damit lautet die bestätigte Zuordnung:
-**Follower COM12, Leader COM11**. Die lokale `teleoperate.yaml` sowie die
-Aufrufbeispiele für den kamerafreien Test wurden entsprechend korrigiert.
-Die früheren konstanten Werte und der Greiferwert 1192 kamen demnach vom Leader,
-während der Follower bewegt wurde. Sie belegen keine Abweichung des
-Follower-Greiferbereichs. Die Kalibrierung des tatsächlichen Followers auf COM12
-und der Positionsvergleich stehen weiterhin aus.
+First attempt on the confirmed follower port COM12 at 12:16:
+the port opened successfully, but the first CMD 96 read after bridge entry and
+torque-off ends after the existing three attempts with `No position reply`.
+No raw value and no new calibration were saved. The current enumeration still
+sees both ports. The driver was again SHA-256-verified as byte-identical to the
+vendor version. Neither opening the port nor sending CMD 68/98 confirms that the
+hardware executed them. Next human check: clarify the external power supply and
+then, if needed, position reading in the Hiwonder PC tool. For follower problems
+the vendor documentation names port assignment, CMD 68 support in the firmware
+and a regular power cycle. Firmware/bridge state and power supply have not yet
+been demonstrated here; no protocol, timing or firmware change on suspicion.
 
-Erster Versuch auf dem bestätigten Follower-Port COM12 um 12:16 Uhr:
-Portöffnung erfolgreich, aber der erste CMD-96-Read nach Bridge-Eintritt und
-Torque-off endet nach den vorhandenen drei Versuchen mit `No position reply`.
-Es wurde kein Rohwert und keine neue Kalibrierung gespeichert. Die aktuelle
-Enumeration sieht beide Ports weiterhin. Der Treiber ist erneut SHA-256-geprüft
-bytegleich zur Herstellerfassung. Weder Öffnen des Ports noch das Senden von
-CMD 68/98 bestätigt deren Umsetzung durch die Hardware. Als nächste menschliche
-Prüfung externe Stromversorgung und anschließend gegebenenfalls Positionslesen
-im Hiwonder-PC-Tool klären. Die Herstellerdokumentation nennt für Follower-Probleme
-Portzuordnung, Unterstützung von CMD 68 in der Firmware und reguläres Aus-/Einschalten.
-Firmware-/Bridge-Zustand und Stromversorgung sind hier noch nicht nachgewiesen;
-keine Protokoll-, Timing- oder Firmwareänderung auf Verdacht.
+The user confirms external power and that the arm is switched on. In the local
+NexArm documents, no additional mandatory mode switch and no firmware source
+explaining the timeout were found. Compared to the old normal operating sequence,
+the new calibration path reads while torque is off; whether this firmware
+reports positions in that state is still not confirmed on hardware.
+Torque-on is not tried on suspicion and no timeout is increased.
 
-Der Nutzer bestätigt externe Versorgung und eingeschalteten Arm. In den lokalen
-NexArm-Unterlagen wurde kein zusätzlicher verpflichtender Modusschalter und
-keine Firmwarequelle gefunden, die den Timeout erklärt. Gegenüber dem alten
-normalen Betriebsablauf liegt der neue Kalibrierpfad vor dem Lesen bei Torque-off;
-ob diese Firmware dabei Positionen meldet, ist weiterhin nicht hardwarebestätigt.
-Es wird nicht auf Verdacht Torque-on ausprobiert oder ein Timeout erhöht.
+`scripts/diagnose_nexarm.py` is ready for a human-started test:
+the same follower connect with bridge and torque-off, three calls of the existing
+position read function, output of TX and the received parser buffers. The original
+driver stays unchanged; the diagnostic subclass only adds logs.
+No calibration file required, no CMD 97 and no torque-on. Cleanup
+uses the existing follower disconnect. Mocks check reply and timeout
+as well as the command sequence. The agent does not run a real diagnostic call.
 
-`scripts/diagnose_nexarm.py` steht für einen menschlich gestarteten Test bereit:
-gleicher Follower-Connect mit Bridge und Torque-off, dreimal die vorhandene
-Positionslesefunktion, Ausgabe von TX und empfangenen Parserpuffern. Der originale
-Treiber bleibt unverändert; der Diagnose-Subclass ergänzt ausschließlich Logs.
-Keine Kalibrierungsdatei erforderlich, kein CMD 97 und kein Torque-on. Cleanup
-verwendet den bestehenden Follower-Disconnect. Mocks prüfen Antwort und Timeout
-sowie die Befehlsfolge. Der Agent führt keinen echten Diagnoseaufruf aus.
+Result of the human diagnostic run on COM12: correct TX frames for
+CMD 68, torque-off and a total of nine CMD 96 requests; no RX buffers during
+the read windows, three timeouts, cleanup with torque-off and bridge exit.
+So far this is not a checksum finding: no bytes were fed to the parser in the
+read windows. Bytes arriving outside these windows or before an input buffer reset
+were not fully captured by the previous logger.
 
-Ergebnis des menschlichen Diagnoselaufs auf COM12: korrekte TX-Frames für
-CMD 68, Torque-off und insgesamt neun CMD-96-Anfragen; keine RX-Puffer während
-der Lesefenster, dreimal Timeout, Cleanup mit Torque-off und Bridge-Ausgang.
-Das ist bislang kein Prüfsummenbefund: Dem Parser wurden in den Lesefenstern
-keine Bytes zugeführt. Außerhalb dieser Fenster bzw. vor einem Input-Buffer-Reset
-ankommende Bytes wurden vom bisherigen Logger nicht vollständig erfasst.
-
-Offene Hypothese: Der ESP32 könnte durch die Portöffnung neu starten oder
-vorübergehend nicht empfangsbereit sein. Der Hersteller-Treiber wartet nur
-100 ms, bevor der erste Bridge-Befehl gesendet wird; eine lange Pause am
-späteren Kalibrierprompt würde einen vorher verlorenen Bridge-Befehl nicht nachholen.
-Die [pySerial-FAQ](https://pyserial.readthedocs.io/en/latest/appendix.html#faq)
-dokumentiert allgemein verlorene frühe Writes nach RTS-/DTR-bedingtem Reset;
+Open hypothesis: the ESP32 could restart when the port is opened or be
+temporarily not ready to receive. The vendor driver waits only
+100 ms before sending the first bridge command; a long pause at the
+later calibration prompt would not make up for a bridge command lost earlier.
+The [pySerial FAQ](https://pyserial.readthedocs.io/en/latest/appendix.html#faq)
+documents, in general, lost early writes after an RTS/DTR-triggered reset;
 [Espressif](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html#automatic-bootloader)
-beschreibt entsprechende Steuerleitungen auch für CH340x. Das beweist nicht,
-dass diese NexArm-Platine betroffen ist, und begründet keine Verdrahtungsänderung.
+describes corresponding control lines for CH340x as well. This does not prove
+that this NexArm board is affected and does not justify a wiring change.
 
-Als expliziter menschlicher Vergleichstest unterstützt nur das Diagnoseskript
-`--startup-wait=2`: zusätzliche Pause nach Portöffnung vor CMD 68, Default 0
-(bisheriges Verhalten). Serielle DTR-/RTS-Zustände werden nur angezeigt, nicht
-gesetzt. Rahmen, Baudrate, Parser, Antworttimeouts und Torque-off bleiben gleich;
-kein CMD 97, kein Torque-on. Mocks prüfen die Position der Pause vor dem ersten
-Bridge-Write und beide Antwortfälle; reale Ursache und Ergebnis stehen noch aus.
-Der Produktionstreiber bleibt bytegleich zur Herstellerfassung.
+As an explicit human comparison test, only the diagnostic script supports
+`--startup-wait=2`: an additional pause after opening the port before CMD 68, default 0
+(previous behavior). Serial DTR/RTS states are only displayed, not
+set. Frames, baud rate, parser, reply timeouts and torque-off stay the same;
+no CMD 97, no torque-on. Mocks check the position of the pause before the first
+bridge write and both reply cases; the real cause and result are still pending.
+The production driver stays byte-identical to the vendor version.
 
-Der menschliche Vergleich mit `--startup-wait=2` zeigt ebenfalls neun erfolglose
-CMD-96-Anfragen ohne RX-Puffer. Eine zusätzliche Startpause allein hat den Fehler
-somit nicht behoben; das schließt etwa einen dauerhaft gehaltenen Reset über
-Steuerleitungen oder andere Firmwarezustände nicht aus.
+The human comparison with `--startup-wait=2` also shows nine unsuccessful
+CMD 96 requests without RX buffers. An additional startup pause alone therefore
+did not fix the error; this does not rule out, for example, a reset held
+permanently via control lines or other firmware states.
 
-Zur Frage nach einem Portierungsfehler wurde erneut direkt mit `old/finsh`
-verglichen: Der Serial-Treiber ist in old, hiwonder-fork und Plugin SHA-256-identisch,
-aber die höhere Befehlsfolge unterscheidet sich absichtlich. Olds normaler
-Follower-Betrieb sendet Torque-on, bevor er Positionswerte liest. Die neue, in Q5
-freigegebene Kalibrierung liest erst nach Torque-off. Software-Normalisierung und
-aktuelle HF-Policy-Prozessoren wurden beim vorliegenden Timeout noch nicht erreicht.
-Die Mock-Serial-Implementierung antwortet standardmäßig unabhängig vom Torquezustand;
-sie belegt daher keine Firmwareunterstützung für Lesen bei Torque-off.
+On the question of a porting error, a direct comparison with `old/finsh` was made
+again: the serial driver is SHA-256-identical in old, hiwonder-fork and the plugin,
+but the higher-level command sequence differs intentionally. Old's normal
+follower operation sends torque-on before it reads position values. The new
+calibration approved in Q5 reads only after torque-off. Software normalization and
+current HF policy processors had not yet been reached at the time of this timeout.
+The mock serial implementation replies by default regardless of the torque state;
+it therefore does not demonstrate firmware support for reading with torque off.
 
-Offen ist somit auch ein Zusammenhang mit der portierten Lifecycle-Sequenz.
-Kein automatischer Wechsel des Kalibrierpfads auf Torque-on. Für einen expliziten
-menschlichen Vergleich bietet nur das Diagnoseskript `--probe-before-torque-off`:
-nach Bridge-Eintritt einmal vor dem Torque-off-Befehl lesen, dann den bestehenden
-Torque-off-/Read-Ablauf fortsetzen. Anfangs-Torque ist unbekannt; kein Torque-on
-und kein CMD 97 werden gesendet. Mocks simulieren gezielt Antworten vor Torque-off
-und ausbleibende Antworten danach, damit diese beiden Befunde getrennt sichtbar sind.
-Ohne dieses Flag bleibt der bisherige Diagnoseablauf erhalten. Reales Ergebnis offen.
+A connection with the ported lifecycle sequence is therefore also open.
+No automatic switch of the calibration path to torque-on. For an explicit
+human comparison, only the diagnostic script offers `--probe-before-torque-off`:
+after bridge entry, read once before the torque-off command, then continue the
+existing torque-off/read sequence. The initial torque is unknown; no torque-on
+and no CMD 97 are sent. Mocks specifically simulate replies before torque-off
+and missing replies afterwards, so that these two findings are visible separately.
+Without this flag the previous diagnostic sequence is kept. Real result open.
 
-Menschlicher Test mit `--startup-wait=2 --probe-before-torque-off`: bereits die
-drei Reads vor dem neuen Torque-off-Befehl bleiben ohne RX; danach ebenfalls
-neun Reads ohne RX, `reply received=False`, `Result: 0/3`. Damit ist der neue
-Torque-off-Befehl in diesem Lauf nicht als alleinige Ursache belegt. Der
-vorbestehende Hardware-Torque-Zustand war unbekannt, daher wurde damit nicht
-Olds explizites Torque-on reproduziert. Ein Portierungsfehler ist durch den
-negativen Test weiterhin nicht vollständig ausgeschlossen.
+Human test with `--startup-wait=2 --probe-before-torque-off`: already the
+three reads before the new torque-off command get no RX; after that, also
+nine reads without RX, `reply received=False`, `Result: 0/3`. The new
+torque-off command is therefore not shown to be the sole cause in this run. The
+pre-existing hardware torque state was unknown, so this did not reproduce
+old's explicit torque-on. A porting error is still not completely ruled out
+by the negative test.
 
-Als nächstes unabhängige Herstellerabfrage statt weiterer Protokolländerungen:
-Die [offizielle NexArm-Anleitung](https://wiki.hiwonder.com/projects/NexArm/en/imitation-learning-version/docs/1_Getting_Started_NexArm.html)
-beschreibt NexArm.exe mit `USB Serial`, `Read Firmware Version`, `Read Pos` und
-einem HEX-RX/TX-Fenster. Auf COM12 nur diese Lesefunktionen prüfen lassen und
-Antwort-/Fehlerausgabe vergleichen. Keine Zentrierung, Factory-Reset oder
-Firmware-Neuprogrammierung aus dieser Anleitung ableiten. Das Vergleichsergebnis
-steht aus; der Agent hat weiterhin keinen echten seriellen Port geöffnet.
+Next, an independent vendor query instead of further protocol changes:
+the [official NexArm guide](https://wiki.hiwonder.com/projects/NexArm/en/imitation-learning-version/docs/1_Getting_Started_NexArm.html)
+describes NexArm.exe with `USB Serial`, `Read Firmware Version`, `Read Pos` and
+a HEX RX/TX window. Have only these read functions checked on COM12 and
+compare the reply/error output. Do not derive centering, factory reset or
+firmware reprogramming from this guide. The comparison result is
+pending; the agent still has not opened a real serial port.
 
-Der Nutzer möchte die Diagnose weiter im Terminal durchführen. Der offizielle
-Download für NexArm.exe wurde gefunden, aber weder heruntergeladen noch gestartet.
-Nächster expliziter Diagnosevergleich: `--inactive-control-lines` fordert im
-Diagnoseskript DTR=False und RTS=False bereits vor `open()` an. Die installierte
-pySerial-Windows-Implementierung übernimmt diese Vorbelegung beim Öffnen; der
-Hersteller-Treiber nutzt ansonsten die Defaults True/True. Die Hypothese eines
-durch Steuerleitungen gehaltenen Resets ist allgemein von Espressif dokumentiert,
-für diese Platine aber unbestätigt. OS-/Treiber-Glitches beim Öffnen bleiben möglich.
+The user wants to continue the diagnosis in the terminal. The official
+download for NexArm.exe was found, but neither downloaded nor started.
+Next explicit diagnostic comparison: `--inactive-control-lines` requests, in the
+diagnostic script, DTR=False and RTS=False already before `open()`. The installed
+pySerial Windows implementation applies these presets when opening; the
+vendor driver otherwise uses the defaults True/True. The hypothesis of a reset
+held via control lines is documented in general by Espressif,
+but unconfirmed for this board. OS/driver glitches on open remain possible.
 
-Nur der opt-in Diagnosepfad erzeugt Serial zunächst mit `port=None`, setzt die
-beiden Zustände und öffnet anschließend den bestätigten Port. Baudrate, Frames,
-Torque-off, Parser und Antworttimeouts bleiben gleich. Default und Produktion
-verwenden weiter die ursprüngliche Portöffnung. Mocks prüfen, dass beide
-Zustände vor dem Öffnen inaktiv sind, kein Torque-on und kein CMD 97 gesendet
-werden und der Port beim Beenden geschlossen wird. Reales Ergebnis steht aus.
+Only the opt-in diagnostic path first creates Serial with `port=None`, sets the
+two states and then opens the confirmed port. Baud rate, frames,
+torque-off, parser and reply timeouts stay the same. Default and production
+continue to use the original port opening. Mocks check that both
+states are inactive before opening, that no torque-on and no CMD 97 are sent
+and that the port is closed on exit. Real result pending.
 
-Der menschliche Lauf mit `--startup-wait=2 --inactive-control-lines` bleibt
-ebenfalls ohne RX während aller neun CMD-96-Lesefenster, Ergebnis 0/3. Diese
-Steuerleitungsvariante hat das Problem somit nicht behoben.
+The human run with `--startup-wait=2 --inactive-control-lines` also stays
+without RX during all nine CMD 96 read windows, result 0/3. This
+control line variant therefore did not fix the problem.
 
-### Hersteller-Firmwarequelle als unabhängige Referenz
+### Vendor firmware source as an independent reference
 
-Aus dem offiziellen Ressourcenbereich wurden ausschließlich zur Quelltextprüfung
-die Archive [Follower Nex_Arm.rar](https://drive.google.com/file/d/1f1zThhDJPDNiAFfawNGOMsocId3-73Nb/view)
-und [Leader Nex_Arm.zip](https://drive.google.com/file/d/1ZFPaZdt81vEQezh8lLOJKDGZfeo7cZOk/view)
-bezogen. Ausgewählte C++-Dateien liegen lokal im ignorierten Verzeichnis
-`reference/vendor-firmware/`; nichts wurde ausgeführt, kompiliert oder geflasht.
-Die installierte Firmwareversion des Arms ist dadurch weiterhin nicht bekannt.
-Follower-Archiv SHA-256:
+From the official resources area, the archives
+[Follower Nex_Arm.rar](https://drive.google.com/file/d/1f1zThhDJPDNiAFfawNGOMsocId3-73Nb/view)
+and [Leader Nex_Arm.zip](https://drive.google.com/file/d/1ZFPaZdt81vEQezh8lLOJKDGZfeo7cZOk/view)
+were obtained exclusively for source code review. Selected C++ files are stored
+locally in the ignored directory `reference/vendor-firmware/`; nothing was run,
+compiled or flashed. The firmware version installed on the arm is therefore
+still unknown.
+Follower archive SHA-256:
 `da03881e33e98791901032948476d4ea6affcea1a2a4bbecc7fdc796cb42eb90`.
-Leader-Archiv SHA-256:
+Leader archive SHA-256:
 `66fc508a678f5e02f05b1b8889e1776d55d087b4852893d802b2b5321ffb5a5b`.
 
-Konkrete Befunde in der veröffentlichten Follower-Quelle:
+Concrete findings in the published follower source:
 
-- `system_task_handle.cpp:3458` initialisiert USB-Serial mit 1.000.000 Baud;
-  `CommProtocol.cpp` bestätigt unseren Frameaufbau und die vollständige Prüfsumme.
-  Baudrate und gesendeter CMD-68-Eintritt entsprechen somit dieser Quelle.
-- `system_task_handle.cpp:2938` beantwortet CMD 68 mit Argument 1 zunächst
-  explizit mit einem CMD-68-Frame und Argument 1, bevor die Bridge aktiviert wird.
-  Die frühere Diagnoseausgabe, Bridge-Befehle hätten grundsätzlich kein ACK,
-  war zu pauschal und wurde korrigiert: Der bestehende Treiber liest dieses
-  mögliche ACK nicht aus. Aus den bisherigen Logs ist Bridge-Eintritt unbewiesen.
-- `register_system_task` zeigt nach Serial-Initialisierung bereits 2,5 Sekunden
-  Displayanimation sowie weitere Initialisierung. Zwei Sekunden Startpause
-  schließen einen Reset-/Startzeitzusammenhang deshalb nicht aus.
-- Im normalen Modus definiert `Global.h:16` CMD 1 als Firmware-Versionsabfrage.
-  `system_task_handle.cpp:2177` liest die AT32-Version und antwortet mit sechs
-  Bytes: ESP32 major/minor/patch und AT32 major/minor/patch. Anfangswerte für
-  die AT32-Version sind 0.0.0; das bestätigt keine erfolgreiche AT32-Abfrage.
-  Das reine Anfrageframe lautet `ff ff ff 02 01 fd`.
-- **Offene Hardwarefrage:** `enter_lerobot_bridge_mode()` ersetzt den normalen
-  USB-Callback. Der neue `bridge_usb_callback()` behandelt CMD 68 nicht lokal,
-  sondern leitet unbekannte Befehle an AT32 weiter. Der normale CMD-68-Ausgang
-  würde dagegen `ESP.restart()` auslösen. Ob die tatsächlich installierte
-  Firmware unseren bisherigen Ausgangsbefehl wirksam verarbeitet, muss am Arm
-  geklärt werden. Kein stiller Host-Protokoll-Fix und kein automatisches Flashen.
+- `system_task_handle.cpp:3458` initializes USB serial at 1,000,000 baud;
+  `CommProtocol.cpp` confirms our frame layout and the full checksum.
+  Baud rate and the CMD 68 entry we send therefore match this source.
+- `system_task_handle.cpp:2938` first explicitly answers CMD 68 with argument 1
+  with a CMD 68 frame and argument 1, before the bridge is activated.
+  The earlier diagnostic output claiming that bridge commands never have an ACK
+  was too sweeping and has been corrected: the existing driver does not read this
+  possible ACK. Bridge entry is unproven from the logs so far.
+- `register_system_task` shows, after serial initialization, 2.5 seconds of
+  display animation as well as further initialization. A two-second startup pause
+  therefore does not rule out a reset/startup-time connection.
+- In normal mode, `Global.h:16` defines CMD 1 as the firmware version query.
+  `system_task_handle.cpp:2177` reads the AT32 version and replies with six
+  bytes: ESP32 major/minor/patch and AT32 major/minor/patch. Initial values for
+  the AT32 version are 0.0.0; this does not confirm a successful AT32 query.
+  The plain request frame is `ff ff ff 02 01 fd`.
+- **Open hardware question:** `enter_lerobot_bridge_mode()` replaces the normal
+  USB callback. The new `bridge_usb_callback()` does not handle CMD 68 locally,
+  but forwards unknown commands to the AT32. The normal CMD 68 exit, by contrast,
+  would trigger `ESP.restart()`. Whether the actually installed
+  firmware effectively processes our current exit command must be clarified
+  at the arm. No silent host protocol fix and no automatic flashing.
 
-Nur das menschlich gestartete Diagnoseskript erhält `--controller-probe`:
-Es öffnet den Transport ohne Robot-Lifecycle, sendet ausschließlich CMD 1 und
-wartet bis zu drei Sekunden auf eine Firmwareantwort. Es sendet weder CMD 68
-noch CMD 96/97/98. Bekannte Antwortformen mit drei oder sechs Bytes werden
-angezeigt; andere Frames werden mitprotokolliert und nicht als Version ausgegeben.
-Der Port wird auch bei Fehlern geschlossen. Der Test setzt einen normalen
-Firmwarestart nach vollständigem Aus-/Einschalten einschließlich getrennter
-USB-Versorgung voraus; er ersetzt keine fehlende Kalibrierung. Die explizite
-Startpause von fünf Sekunden und inaktive Steuerleitungen bleiben auf diesen
-Diagnoseaufruf beschränkt. Produktionstreiber, Normierung und Firmware bleiben
-unverändert. Mocks prüfen das exakte Anfrageframe, Antwort mit vorangestelltem
-Statusframe, Timeout, unbekannte Payload und Cleanup ohne weitere Befehle.
-Reales Ergebnis der Firmwareabfrage steht aus.
+Only the human-started diagnostic script gets `--controller-probe`:
+it opens the transport without the robot lifecycle, sends only CMD 1 and
+waits up to three seconds for a firmware reply. It sends neither CMD 68
+nor CMD 96/97/98. Known reply forms with three or six bytes are
+displayed; other frames are logged and not output as a version.
+The port is closed even on errors. The test assumes a normal
+firmware start after a full power cycle including disconnected
+USB power; it does not replace a missing calibration. The explicit
+startup pause of five seconds and inactive control lines remain limited to this
+diagnostic call. Production driver, normalization and firmware remain
+unchanged. Mocks check the exact request frame, a reply preceded by a
+status frame, timeout, unknown payload and cleanup without further commands.
+The real result of the firmware query is pending.
 
-Softwareprüfung dieser Ergänzung: 39 Diagnose-/Gerätetests mit gesperrten echten
-Serial-Ports bestanden; Ruff-Lint und Formatprüfung bestanden. Der SHA-256 des
-Produktionstreibers ist weiterhin unverändert. Die Tests bestätigen keine reale
-Controllerantwort.
+Software check of this addition: 39 diagnostic/device tests with real
+serial ports blocked passed; Ruff lint and format check passed. The SHA-256 of the
+production driver is still unchanged. The tests do not confirm a real
+controller reply.
 
-Der menschliche Firmwaretest auf COM12 mit `--controller-probe --startup-wait=5
---inactive-control-lines` sendet `ff ff ff 02 01 fd`, erhält im dreisekündigen
-Lesefenster jedoch ebenfalls keine RX-Bytes und endet mit Timeout. Damit ist
-auch über diesen vom Robot-Lifecycle unabhängigen Pfad keine Controllerantwort
-bestätigt. Der Befund entsteht vor jeder Positionsnormalisierung; er identifiziert
-weder einen Hardwaredefekt noch die installierte Firmware. Ob beim vorausgesetzten
-vollständigen Neustart wirklich die normale Firmwareanzeige am Follower erscheint,
-bleibt zu klären. Nächste Eingrenzung: sichtbarer Startzustand des Followers und
-gegebenenfalls unabhängige Versionsabfrage im Herstellerprogramm, wie in der
-offiziellen Anleitung unter USB Serial / System Settings beschrieben. Keine
-weiteren Änderungen an Baudrate, Protokoll oder Firmware aus diesem Timeout ableiten.
+The human firmware test on COM12 with `--controller-probe --startup-wait=5
+--inactive-control-lines` sends `ff ff ff 02 01 fd`, but also receives no RX bytes
+in the three-second read window and ends with a timeout. So no controller reply
+is confirmed via this path independent of the robot lifecycle either. The finding
+occurs before any position normalization; it identifies
+neither a hardware defect nor the installed firmware. Whether the normal firmware
+display really appears on the follower during the assumed full restart
+remains to be clarified. Next narrowing step: the visible startup state of the
+follower and, if needed, an independent version query in the vendor program, as
+described in the official guide under USB Serial / System Settings. Do not derive
+further changes to baud rate, protocol or firmware from this timeout.
 
-## 13. Erneuter direkter Vergleich mit old wegen COM12-Timeout
+## 13. Renewed direct comparison with old because of the COM12 timeout
 
-Auf ausdrückliche Bitte des Nutzers wurden der tatsächliche Importpfad von old,
-Treiber, Serial-Backend und die ausgeführten Follower-Befehlsfolgen erneut geprüft.
-Alle Quelldateien in old, hiwonder-fork und upstream blieben unverändert; kein
-echter serieller Port wurde geöffnet.
+At the user's explicit request, old's actual import path, the driver,
+the serial backend and the executed follower command sequences were checked again.
+All source files in old, hiwonder-fork and upstream remained unchanged; no
+real serial port was opened.
 
-### Gesicherte Softwarebefunde
+### Confirmed software findings
 
-- `old/pyproject.toml`, `old/uv.lock` und die installierte LeRobot-`.pth` zeigen
-  übereinstimmend auf `old/finsh/src`. Der andere Checkout `old/lerobot` ist nicht
-  die Basis des bisherigen `uv run --locked`-Aufrufs.
-- Motorbus, Follower, Leader und ihre beiden Config-Dateien sind zwischen
-  `old/finsh` und `hiwonder-fork` jeweils bytegleich. Der Plugin-Motorbus ist
-  ebenfalls bytegleich zu beiden Kopien, weiterhin SHA-256
+- `old/pyproject.toml`, `old/uv.lock` and the installed LeRobot `.pth` consistently
+  point to `old/finsh/src`. The other checkout `old/lerobot` is not
+  the basis of the previous `uv run --locked` invocation.
+- Motor bus, follower, leader and their two config files are each byte-identical
+  between `old/finsh` and `hiwonder-fork`. The plugin motor bus is
+  also byte-identical to both copies, still SHA-256
   `d53a53ba1f61fa9584b203e25c30227a184a4de011b64d2ad4e0441b1c155b40`.
-- Beide Projektumgebungen haben pySerial 3.5; auch `serial/serialwin32.py` ist
-  bytegleich, SHA-256
+- Both project environments have pySerial 3.5; `serial/serialwin32.py` is also
+  byte-identical, SHA-256
   `17681ea9a650120c71db1aae9b8881301a40d38c47b34bb0da050e3f5bfbbe00`.
-  Es wurde kein abweichendes Windows-Serial-Backend durch den Wechsel gefunden.
-- Beide Teleoperation-Skripte verbinden zuerst den Leader, dann den Follower
-  und lesen im normalen Loop zunächst die Follower-Beobachtung vor der Aktion.
-  Die kamera-freie old-Konfiguration enthält keine weitere Hardwareinitialisierung.
-  Ihre COM3/COM4-Werte sind alte Beispiele. Die zuletzt menschlich bestätigte
-  Zuordnung für diesen Aufbau lautet Follower COM12, Leader COM11.
+  No different Windows serial backend introduced by the switch was found.
+- Both teleoperation scripts connect the leader first, then the follower,
+  and in the normal loop read the follower observation first, before the action.
+  The camera-free old configuration contains no further hardware initialization.
+  Its COM3/COM4 values are old examples. The most recent human-confirmed
+  assignment for this setup is follower COM12, leader COM11.
 
-### Ausgeführter Vergleich mit denselben Mock-Antworten
+### Executed comparison with the same mock replies
 
-Ein lokaler, ignorierter Prüfhelfer liegt in
-`.uv-cache/test_old_transport_comparison.py`. Er führt den vollständigen originalen
-old-Bustext und die unveränderten I/O-Methodenkörper des old-Followers mit einem
-minimalen kalibrierten Objektkontext aus. Der alte LeRobot-Unterbau wird dabei
-nicht geladen; seine Dateiverwaltung und die gesamte alte CLI sind somit nicht
-Gegenstand dieses dynamischen Tests. Dies vermeidet Paketkollisionen und schreibt
-keine Import-Caches in old. Das Plugin verwendet seine tatsächliche Follower-Klasse.
-Alle Serial-Konstruktoren sind standardmäßig gesperrt und werden für die Prüfung
-durch denselben Byte-Stream-Mock ersetzt; Testport ausschließlich `MOCK`.
+A local, ignored check helper is located in
+`.uv-cache/test_old_transport_comparison.py`. It runs the complete original
+old bus source and the unchanged I/O method bodies of the old follower with a
+minimal calibrated object context. The old LeRobot base layer is not
+loaded; its file management and the entire old CLI are therefore not
+covered by this dynamic test. This avoids package collisions and writes
+no import caches into old. The plugin uses its actual follower class.
+All serial constructors are blocked by default and are replaced for the check
+by the same byte stream mock; test port exclusively `MOCK`.
 
-Neun Vergleiche bestanden: Quell-/Backendgleichheit, normale Antwort, kurze
-Firmware-Prüfsumme, fragmentierte Antwort, ungültige Prüfsumme, keine Antwort,
-gleiche Rohziele mit Write/Readback, Kalibrier-Connect und ein ausdrücklich
-hypothetischer Torque-abhängiger Mock. Der Aufruf zur lokalen Wiederholung lautet:
+Nine comparisons passed: source/backend equality, normal reply, short
+firmware checksum, fragmented reply, invalid checksum, no reply,
+same raw targets with write/readback, calibration connect and an explicitly
+hypothetical torque-dependent mock. The command for local repetition is:
 
 ```powershell
 uv run --no-sync --offline --cache-dir .uv-cache pytest -q .uv-cache/test_old_transport_comparison.py
 ```
 
-Mit gültiger Kalibrierung stimmen Serial-Konstruktorargumente, TX-Bytes und die
-explizit angeforderten Sleeps überein. Geprüft wurden 1.000.000 Baud und jeweils
-0,05 Sekunden Read-/Write-Timeout; dies misst keine reale Windows-/Hardwarelatenz.
-Bei gleichen physikalischen Zielen ist auch diese Folge identisch:
+With a valid calibration, the serial constructor arguments, TX bytes and the
+explicitly requested sleeps match. Checked were 1,000,000 baud and
+0.05 seconds read/write timeout each; this does not measure real Windows/hardware latency.
+For the same physical targets, this sequence is identical as well:
 
 `68(on) -> 98(on) -> 96 -> 97 -> 96 -> 68(off)`.
 
-Unterschiedliche Rückgabewerte von `send_action` sind die bereits freigegebene
-Q6-Entscheidung: old liefert Readback-Rohwerte, das Plugin normierte gesendete
-Ziele. Bei falscher Prüfsumme und ausbleibenden Antworten scheitern beide Pfade
-mit denselben drei CMD-96-Versuchen. Kein Hinweis auf ein neu eingeführtes
-Frame-/Checksum-/Baudratenproblem in der Portierung.
+Different return values of `send_action` are the already approved
+Q6 decision: old returns readback raw values, the plugin returns the normalized
+targets that were sent. With a wrong checksum and missing replies, both paths fail
+with the same three CMD 96 attempts. No indication of a newly introduced
+frame/checksum/baud rate problem in the port.
 
-### Hardwarewirksamer Unterschied und weiterhin offene Ursache
+### Hardware-relevant difference and still open cause
 
-| Pfad vor dem ersten Positionslesen | Befehlsfolge |
+| Path before the first position read | Command sequence |
 | --- | --- |
-| old-Follower, auch bei `connect(calibrate=False)` | CMD 68 an, CMD 98 **an**, CMD 96 |
-| Neues Plugin, gültige Kalibrierung im Normalbetrieb | CMD 68 an, CMD 98 **an**, CMD 96 |
-| Neues Plugin, `connect(calibrate=False)` / Diagnose | CMD 68 an, CMD 98 **aus**, CMD 96 |
+| old follower, also with `connect(calibrate=False)` | CMD 68 on, CMD 98 **on**, CMD 96 |
+| New plugin, valid calibration in normal operation | CMD 68 on, CMD 98 **on**, CMD 96 |
+| New plugin, `connect(calibrate=False)` / diagnostics | CMD 68 on, CMD 98 **off**, CMD 96 |
 
-Die neue Kalibrierung schaltet zusätzlich vor der manuellen Erfassung nochmals
-Torque aus. Diese Änderung folgt der ausdrücklichen Q5-Freigabe. Olds Kalibrierung
-erfasste dagegen nichts, sondern speicherte nur die bekannten Platzhalter.
+The new calibration additionally switches torque off once more before the manual
+capture. This change follows the explicit Q5 approval. Old's calibration,
+by contrast, captured nothing, but only stored the known placeholders.
 
-Der hypothetische Mock, der nur bei Torque-on antwortet, reproduziert einen
-Erfolg für old und einen Timeout im neuen Kalibrierpfad. **Das belegt keine solche
-Eigenschaft der realen Firmware.** Der frühere menschliche Read vor dem neuen
-Torque-off-Befehl hatte unbekannten Anfangs-Torque und reproduzierte old ebenfalls
-nicht vollständig. Auch die neue CMD-1-Versionsabfrage gehört nicht zum alten
-LeRobot-Treiber; ihr Timeout beweist weder Firmwarekompatibilität noch einen Defekt.
+The hypothetical mock that replies only with torque on reproduces a
+success for old and a timeout in the new calibration path. **This does not demonstrate
+such a property of the real firmware.** The earlier human read before the new
+torque-off command had an unknown initial torque and also did not fully
+reproduce old. The new CMD 1 version query is also not part of the old
+LeRobot driver; its timeout proves neither firmware compatibility nor a defect.
 
-Damit bleibt eine Ursache im geänderten Lifecycle möglich. Keine Änderung des
-Kalibrierpfads auf Torque-on und kein Umgehen fehlender Kalibrierung auf Verdacht.
-Der aussagekräftige nächste Hardwarevergleich ist der bekannte old-Aufruf mit
-derselben bestätigten Portzuordnung und vergleichbarem Startzustand; dieser
-normale Teleoperationsaufruf aktiviert Torque und kann den Arm bewegen und wird
-ausschließlich vom Menschen ausgeführt:
+A cause in the changed lifecycle therefore remains possible. No change of the
+calibration path to torque-on and no bypassing of a missing calibration on suspicion.
+The meaningful next hardware comparison is the known old invocation with
+the same confirmed port assignment and a comparable startup state; this
+normal teleoperation invocation enables torque, can move the arm and is
+run exclusively by the human:
 
 ```powershell
 cd C:\Users\mario\robot\old
 uv run --locked lerobot-teleoperate --config_path=teleoperate_no_cameras.yaml --robot.port=COM12 --teleop.port=COM11
 ```
 
-Vor einem Vergleichslauf am Follower einen vollständigen Neustart einschließlich
-getrennter USB-Versorgung durchführen, damit keine bestehende Bridge-Sitzung das
-Ergebnis verfälscht. Wenn old damit aktuell antwortet, sind seine Logs ein neuer
-Referenzbefund für die Lifecycle-Diagnose. Wenn old ebenfalls scheitert, ist das
-weiterhin kein Beweis für einen Hardwaredefekt. Das reale Vergleichsergebnis
-steht aus.
+Before a comparison run, perform a full restart of the follower including
+disconnected USB power, so that no existing bridge session distorts the
+result. If old replies with this now, its logs are a new
+reference finding for the lifecycle diagnosis. If old fails as well, that is
+still no proof of a hardware defect. The real comparison result
+is pending.
 
-Zusätzlich bestand die vollständige aktuelle Plugin-Testsuite mit 137 Tests
-(44,89 Sekunden). Zusammen mit den neun direkten Offline-Vergleichen wurden
-146 Prüfungen bestanden. In diesem Arbeitsschritt wurden ausschließlich diese
-Notizen und der ignorierte lokale Prüfhelfer geschrieben; keine Produktions-
-oder Diagnosebefehlsfolge wurde verändert.
+In addition, the complete current plugin test suite with 137 tests passed
+(44.89 seconds). Together with the nine direct offline comparisons,
+146 checks passed. In this work step only these
+notes and the ignored local check helper were written; no production
+or diagnostic command sequence was changed.
 
-## 14. Freigegebene Rohwert-Teleoperation wie in old
+## 14. Approved raw value teleoperation as in old
 
-Der Nutzer möchte ausdrücklich ohne die bisherige manuelle Kalibrierung wie
-in old teleoperieren. Diese neuere Anweisung autorisiert für den unmittelbaren
-Rohwert-Teleoperationstest einen eigenen Ablauf ohne Messdateien. Der bestehende
-normierte Plugin-/F3A-Betrieb mit Kalibrierpflicht wird dadurch nicht ersetzt.
+The user explicitly wants to teleoperate as in old, without the previous manual
+calibration. This newer instruction authorizes, for the immediate
+raw value teleoperation test, a separate flow without measurement files. The existing
+normalized plugin/F3A operation with mandatory calibration is not replaced by this.
 
-Olds `calibrate()` hat keine Grenzen oder Nullpunkte gemessen, sondern pauschale
-Einträge mit Bereich 0..4095, Offset 2048 und `drive_mode=0` gespeichert. Seine
-Teleoperation verwendete anschließend direkt Rohpositionen. Daher war damals
-kein manueller Kalibrierdialog erforderlich. Diese Platzhalter eignen sich
-nicht als gemessene SO-101-Referenz für den F3A-Checkpoint.
+Old's `calibrate()` did not measure any limits or zero points, but stored blanket
+entries with range 0..4095, offset 2048 and `drive_mode=0`. Its
+teleoperation then used raw positions directly. Therefore no manual
+calibration dialog was needed back then. These placeholders are not suitable
+as a measured SO-101 reference for the F3A checkpoint.
 
-Implementiert wird `scripts/teleoperate_raw.py`, ausschließlich für menschlich
-gestartete Teleoperation. Das Skript verwendet den bereits bytegleich übernommenen
-Hersteller-Motorbus und die vorhandene feste Mappingfunktion. Es lädt keinen
-alten Checkout und kopiert keine Experimente aus old. Keine Änderungen am
-gepinnten Upstream, Motorbus, normierten Robot-/Teleoperator-Plugin oder Lockfile.
-Ein eigener Rohwertablauf verhindert, dass das Standard-Inferenz- oder
-Recording-Beispiel durch ein verstecktes Skip-Calibration-Flag Rohwerte erhält.
+Implemented is `scripts/teleoperate_raw.py`, exclusively for human-started
+teleoperation. The script uses the vendor motor bus, already taken over
+byte-identically, and the existing fixed mapping function. It does not load an
+old checkout and does not copy experiments from old. No changes to the
+pinned upstream, motor bus, normalized robot/teleoperator plugin or lockfile.
+A separate raw value flow prevents the standard inference or
+recording example from receiving raw values through a hidden skip-calibration flag.
 
-Übernommener Hardwareablauf aus old ohne Kameras:
+Hardware sequence taken over from old, without cameras:
 
-1. Leader öffnen und Torque-off senden.
-2. Follower öffnen, CMD 68 mit Argument 1 und anschließend Torque-on senden.
-3. Pro Schleifendurchlauf zuerst Follower-Positionen, dann Leader-Positionen lesen.
-4. Schulterspiegelung `4096-pos`, Greifer `2833+(pos-2048)*4` mit Begrenzung
-   1195..2833 sowie allgemeine Rohwertbegrenzung 0..4095 unverändert anwenden.
-5. CMD 97 senden und wie old anschließend CMD 96 lesen. Ein Timeout ausschließlich
-   dieses zusätzlichen Readbacks wird wie im alten `send_action` toleriert.
-6. Beim Ende CMD 68 mit Argument 0 senden und beide Ports schließen. Entsprechend
-   dem Herstellerdefault kein zusätzlicher Follower-Torque-off beim Disconnect.
+1. Open the leader and send torque-off.
+2. Open the follower, send CMD 68 with argument 1 and then torque-on.
+3. In each loop iteration, read the follower positions first, then the leader positions.
+4. Apply the shoulder mirroring `4096-pos`, gripper `2833+(pos-2048)*4` with clamping to
+   1195..2833 and the general raw value clamping to 0..4095, unchanged.
+5. Send CMD 97 and then, as in old, read CMD 96. A timeout of only
+   this additional readback is tolerated as in the old `send_action`.
+6. At the end, send CMD 68 with argument 0 and close both ports. In line
+   with the vendor default, no additional follower torque-off on disconnect.
 
-Die Schleife läuft mit bestmöglich 30 Hz; `--fps` und eine optionale `--duration`
-sind einstellbar. Dies ist keine Zusicherung identischer Windows-Laufzeiten.
-Beide Positionsabfragen müssen vor dem ersten Ziel erfolgreich sein. Fehler
-beim anfänglichen Lesen enthalten Rolle und Port und beenden den Ablauf ohne
-Positionsziel. Cleanup erfolgt auch bei Strg+C und teilweise fehlgeschlagenem
-Bridge-Eintritt. Doppelte/leere Ports und ungültige Zeit-/Frequenzwerte werden
-vor jeder Portöffnung abgelehnt. Keine Kalibrierdateien werden gelesen oder
-geschrieben; keine Platzhalter werden als gültige Normierung ausgegeben.
+The loop runs at best-effort 30 Hz; `--fps` and an optional `--duration`
+are configurable. This is no guarantee of identical Windows timings.
+Both position queries must succeed before the first target. Errors
+during the initial read include role and port and end the flow without a
+position target. Cleanup also happens on Ctrl+C and on partially failed
+bridge entry. Duplicate/empty ports and invalid time/frequency values are
+rejected before any port is opened. No calibration files are read or
+written; no placeholders are output as a valid normalization.
 
-Menschlicher Start im neuen Repo, nach Prüfung der Portzuordnung und freiem
-Arbeitsbereich; dieser Aufruf aktiviert Torque und kann den Arm bewegen:
+Human start in the new repo, after checking the port assignment and a clear
+workspace; this invocation enables torque and can move the arm:
 
 ```powershell
 uv run --locked python scripts/teleoperate_raw.py --follower-port=COM12 --leader-port=COM11
 ```
 
-Das Skript ist ein eigener Ablauf für direkte Teleoperation; es zeichnet keine
-Datasets auf und lädt keine Policy. Für die F3A-Standard-CLIs bleiben die
-Grad-/Prozent-Normierung und deren Messkalibrierung erforderlich. Ob der reale
-COM12-Timeout durch den Wechsel auf die alte Torque-on-Startsequenz behoben wird,
-ist weiterhin offen. Der Agent öffnet auch für diesen Test keinen echten Port.
+The script is a separate flow for direct teleoperation; it does not record
+datasets and does not load a policy. For the standard F3A CLIs, the
+degree/percent normalization and its measured calibration remain required. Whether the real
+COM12 timeout is fixed by switching to the old torque-on startup sequence
+is still open. The agent does not open a real port for this test either.
 
-Prüfergebnis: vollständige Suite **151 bestanden**, davon 14 neue Prüfungen für
-den Rohwertablauf. Zwei getrennte Mock-Ports prüfen die alte Start-/Read-/Write-
-Reihenfolge, konkrete Schulter-/Greifer-Rohziele, zusätzliches Readback und dessen
-Timeout, frühe Readfehler ohne Positionsziele, Strg+C, teilweise fehlgeschlagenen
-Bridge-Eintritt sowie Argumentfehler vor jeder Portöffnung. Die optionale
-Laufzeitgrenze verwendet einen absoluten monotonen Endzeitpunkt. Ruff-Lint,
-Formatprüfung und `git diff --check` bestanden. Der Produktionstreiber bleibt
-bytegleich; ein realer Hardwareerfolg wird aus den Mocks nicht abgeleitet.
+Check result: full suite **151 passed**, including 14 new checks for
+the raw value flow. Two separate mock ports check the old startup/read/write
+order, concrete shoulder/gripper raw targets, the additional readback and its
+timeout, early read errors without position targets, Ctrl+C, partially failed
+bridge entry and argument errors before any port is opened. The optional
+duration limit uses an absolute monotonic end time. Ruff lint,
+format check and `git diff --check` passed. The production driver stays
+byte-identical; no real hardware success is derived from the mocks.
 
-## 15. Aktuelle Portzuordnung laut Nutzer
+## 15. Current port assignment according to the user
 
-Die neue explizite Zuordnung lautet **Follower COM13, Leader COM14**. Sie ersetzt
-für aktuelle Startbefehle die vorherigen COM12/COM11-Werte und COM19/COM18-
-Platzhalter. Alle vier NexArm-Beispielkonfigurationen, die aktuellen README-
-Befehle, CLI-Hilfebeispiele und der bestehende Parser-Test wurden entsprechend
-angepasst. Historische Diagnosebefunde weiter oben behalten ihre damaligen Ports.
-Die Zuordnung wurde vom Nutzer mitgeteilt; der Agent hat keinen Port geöffnet.
+The new explicit assignment is **follower COM13, leader COM14**. For current
+start commands it replaces the previous COM12/COM11 values and the COM19/COM18
+placeholders. All four NexArm example configurations, the current README
+commands, CLI help examples and the existing parser test were adjusted
+accordingly. Historical diagnostic findings above keep their ports from that time.
+The assignment was provided by the user; the agent has not opened a port.
 
-### Ergebnis des menschlichen Rohwert-Teleoperationstests
+### Result of the human raw value teleoperation test
 
-Der Nutzer startete `teleoperate_raw.py --follower-port=COM13 --leader-port=COM14`.
-Nach gesendetem Follower-Torque-on endet bereits die erste Positionsabfrage mit
-`Follower on COM13: No position reply from NexArm`. Damit behebt das Überspringen
-der Kalibrierung zusammen mit der alten Torque-on-Startfolge den Timeout in
-diesem Lauf nicht. Der tatsächliche Torque- und Bridge-Zustand ist weiter nicht
-bestätigt. Laut Ablauf wurde kein CMD-97-Positionsziel gesendet; der Leader wurde
-geöffnet, aber seine Positionsabfrage noch nicht erreicht.
+The user started `teleoperate_raw.py --follower-port=COM13 --leader-port=COM14`.
+After follower torque-on was sent, already the first position query ends with
+`Follower on COM13: No position reply from NexArm`. Skipping
+the calibration together with the old torque-on startup sequence therefore does not fix
+the timeout in this run. The actual torque and bridge state is still not
+confirmed. According to the sequence, no CMD 97 position target was sent; the leader was
+opened, but its position query had not yet been reached.
 
-Ein Problem ausschließlich durch den Kalibrierdialog erklärt diesen Befund
-nicht. Ein Portierungsproblem insgesamt oder eine Hardware-/Firmwareursache ist
-dadurch weder bewiesen noch ausgeschlossen. Weiterhin fehlt ein aktueller
-menschlicher Gegenlauf mit der originalen old-Umgebung auf denselben Ports:
+A problem caused solely by the calibration dialog does not explain this finding.
+A porting problem as a whole or a hardware/firmware cause is
+neither proven nor ruled out by it. Still missing is a current
+human counter-run with the original old environment on the same ports:
 
 ```powershell
 cd C:\Users\mario\robot\old
 uv run --locked lerobot-teleoperate --config_path=teleoperate_no_cameras.yaml --robot.port=COM13 --teleop.port=COM14
 ```
 
-Wegen des unbestätigten Bridge-Ausgangs vor diesem Vergleich einen vollständigen
-Follower-Neustart einschließlich getrennter USB-Versorgung vorsehen. Dieser
-normale Teleoperationsaufruf kann den Arm bewegen. Keine weitere Protokoll-,
-Baudraten- oder Timeoutänderung ohne neuen Vergleichsbefund.
+Because of the unconfirmed bridge exit, plan a full follower restart,
+including disconnected USB power, before this comparison. This
+normal teleoperation invocation can move the arm. No further protocol,
+baud rate or timeout change without a new comparison finding.
 
-Auf den anschließenden ausdrücklichen Wunsch des Nutzers wurde auch
-`old/teleoperate_no_cameras.yaml` direkt auf Follower COM13 und Leader COM14
-gesetzt. Diese konkrete Konfigurationsänderung ist die vom Nutzer angeforderte
-Ausnahme zur bisherigen Read-only-Behandlung von old; seine Treiber und übrigen
-Quelldateien bleiben unverändert. Für den Gegenlauf sind damit keine Port-Overrides
-mehr nötig. `uv run --directory C:\Users\mario\robot\old --locked
-lerobot-teleoperate --config_path=teleoperate_no_cameras.yaml` wählt unabhängig
-vom aktuellen Shell-Ordner die alte Umgebung und deren Konfigurationsdatei.
-Der Agent hat den Hardwareaufruf nicht ausgeführt.
+At the user's subsequent explicit request,
+`old/teleoperate_no_cameras.yaml` was also set directly to follower COM13 and leader COM14.
+This specific configuration change is the exception requested by the user
+to the previous read-only treatment of old; its drivers and other
+source files remain unchanged. Port overrides are therefore no longer needed
+for the counter-run. `uv run --directory C:\Users\mario\robot\old --locked
+lerobot-teleoperate --config_path=teleoperate_no_cameras.yaml` selects the old
+environment and its configuration file regardless of the current shell folder.
+The agent has not run the hardware invocation.
 
-### Originales old scheitert ebenfalls beim Follower-Lesen
+### Original old also fails at the follower read
 
-Der Nutzer führte den Gegenlauf am 13.11.2026 um 15:43:50 mit `uv run
+The user ran the counter-run on 2026-11-13 at 15:43:50 with `uv run
 --directory C:\Users\mario\robot\old --locked lerobot-teleoperate
---config_path=teleoperate_no_cameras.yaml` aus. Der Trace bestätigt ausdrücklich
-`old/.venv` und `old/finsh/src`, Follower COM13 und Leader COM14. Beide Ports
-werden geöffnet; anschließend scheitert `robot.get_observation()` in old an
-`read_positions()` mit `No position reply from NexArm`. Cleanup schließt beide
-Ports. Das Lesen der Leader-Positionen und das erste Positionsziel werden laut
-altem Loop noch nicht erreicht.
+--config_path=teleoperate_no_cameras.yaml`. The trace explicitly confirms
+`old/.venv` and `old/finsh/src`, follower COM13 and leader COM14. Both ports
+are opened; then `robot.get_observation()` in old fails at
+`read_positions()` with `No position reply from NexArm`. Cleanup closes both
+ports. Reading the leader positions and the first position target are, according
+to the old loop, not yet reached.
 
-Damit tritt derselbe Follower-Lesefehler auch ohne die neue Portierung auf. Die
-Logmeldung `connected` bestätigt nur das Öffnen des seriellen Ports und das
-Absenden der Initialisierung, keine erfolgreiche Bridge-/Torque-Antwort. Ein
-Problem speziell mit der neuen Gradnormierung oder der Kalibrierpflicht erklärt
-diesen alten Lauf nicht. Die gemeinsame Transport-/Firmware-/Hardwareursache
-bleibt offen; auch der unveränderte alte Treiber könnte mit der installierten
-Firmware inkompatibel sein. Ein Defekt oder eine konkrete falsche Verdrahtung
-ist durch den Timeout nicht bewiesen.
+The same follower read error therefore also occurs without the new port. The
+log message `connected` only confirms opening the serial port and
+sending the initialization, not a successful bridge/torque reply. A
+problem specific to the new degree normalization or the mandatory calibration does not explain
+this old run. The common transport/firmware/hardware cause
+remains open; the unchanged old driver could also be incompatible with the installed
+firmware. A defect or a specific wrong wiring
+is not proven by the timeout.
 
-Nächste Hardwareeingrenzung: sichtbare normale Startanzeige und Anschlüsse des
-Followers prüfen. Die offizielle Anleitung nennt das Originalnetzteil, den
-eingeschalteten Netzschalter und das USB-Type-C-Datenkabel zum Controller. Für
-die genaue Verkabelung verweist sie auf das Video unter 2.3.2 Wiring Instructions.
-Ein Foto der tatsächlich belegten Controlleranschlüsse plus Displayzustand ist
-noch nicht vorhanden. Keine weiteren Änderungen am Treiber aus diesem Log ableiten.
+Next hardware narrowing step: check the visible normal startup display and the connections of the
+follower. The official guide names the original power supply, the
+switched-on power switch and the USB Type-C data cable to the controller. For
+the exact wiring it refers to the video under 2.3.2 Wiring Instructions.
+A photo of the actually used controller connections plus the display state is
+not yet available. Do not derive further driver changes from this log.
 
-Der Nutzer berichtet anschließend, dass old wieder funktioniert. Welche
-zwischenzeitliche Änderung an Anschluss, Versorgung oder Firmwarezustand den
-Erfolg erklärt, ist nicht bekannt. Für den direkten nächsten Vergleich old
-mit Strg+C beenden, damit die Ports frei sind, und das neue Rohwert-Skript mit
-Follower COM13, Leader COM14 und `--duration=10` menschlich starten. Dabei ist
-keine Kalibrierung erforderlich; der Agent führt den Hardwaretest nicht aus.
+The user then reports that old works again. Which
+intermediate change to connection, power supply or firmware state explains the
+success is not known. For the direct next comparison, stop old
+with Ctrl+C so that the ports are free, and have a human start the new raw value script with
+follower COM13, leader COM14 and `--duration=10`. No calibration
+is required for this; the agent does not run the hardware test.
 
-Der Nutzer bestätigt den anschließenden Zehn-Sekunden-Lauf des neuen
-`teleoperate_raw.py` mit Follower COM13 und Leader COM14 als erfolgreich
-("geht super"). Damit ist die direkte Rohwert-Teleoperation mit dem übernommenen
-Herstellerablauf im neuen Repo menschlich am Arm bestätigt. Welche vorherige
-Änderung die Timeouts behoben hat, ist weiterhin unbekannt; daraus folgt keine
-Freigabe für spekulative Änderungen an Baudrate, Startzeiten oder Protokoll.
-Die Abnahme des normierten Plugin-Betriebs, der gemessenen Kalibrierung,
-Richtungsvorzeichen und des Recordings bleibt separat offen.
+The user confirms the subsequent ten-second run of the new
+`teleoperate_raw.py` with follower COM13 and leader COM14 as successful
+("works great"). Direct raw value teleoperation with the adopted
+vendor sequence in the new repo is therefore confirmed by a human at the arm. Which earlier
+change fixed the timeouts is still unknown; this does not
+approve speculative changes to baud rate, startup timings or protocol.
+The acceptance test of normalized plugin operation, the measured calibration,
+direction signs and recording remains open separately.
 
-### Positionslesen nach Torque-off erfolgreich
+### Position reading after torque-off successful
 
-Der Nutzer führte danach die Standarddiagnose auf COM13 ohne zusätzliche
-Startpause und mit unveränderten DTR/RTS-Zuständen True/True aus. Nach CMD 68 an
-und CMD 98 aus wurden drei gültige CMD-96-Antworten empfangen: zweimal
-`[2024, 3304, 1613, 2921, 1074, 1195]`, anschließend
-`[2024, 3304, 1613, 2921, 1074, 1196]`. Ergebnis **3/3**. Cleanup sendete erneut
-Torque-off und den Bridge-Ausgang. Kein Positionsziel wurde gesendet.
+The user then ran the standard diagnostics on COM13 without an additional
+startup pause and with unchanged DTR/RTS states True/True. After CMD 68 on
+and CMD 98 off, three valid CMD 96 replies were received: twice
+`[2024, 3304, 1613, 2921, 1074, 1195]`, then
+`[2024, 3304, 1613, 2921, 1074, 1196]`. Result **3/3**. Cleanup again sent
+torque-off and the bridge exit. No position target was sent.
 
-Damit sind erfolgreiche Positionsantworten auch nach dem Torque-off-Befehl
-am aktuellen Aufbau nachgewiesen. Die frühere Vermutung, dass dieser Befehl
-generell sämtliche Positionsantworten verhindert, erklärt diesen aktuellen
-Befund nicht. Ein Torque-ACK oder eine Prüfung der tatsächlichen manuellen
-Beweglichkeit wurde weiterhin nicht gemeldet. Die Werte sind Momentaufnahmen,
-keine gemessenen Grenzen oder Nullpunkte; 1195/1196 bestätigt für diesen Lauf
-lediglich Greiferwerte am bekannten unteren Rohwertende.
+Successful position replies after the torque-off command are therefore also
+demonstrated on the current setup. The earlier assumption that this command
+generally prevents all position replies does not explain this current
+finding. A torque ACK or a check of actual manual
+movability was still not reported. The values are snapshots,
+not measured limits or zero points; 1195/1196 only confirms, for this run,
+gripper values at the known lower raw value end.
 
-Nächster menschlicher Schritt ist die Follower-Kalibrierung mit explizitem
-Projektpfad und COM13. Vor ENTER am ersten Prompt muss die SO-Referenzpose am
-NexArm abgeglichen werden; die aktuelle Diagnosepose darf nicht ungeprüft als
-Nullpunkt übernommen werden. Die gepinnte SOFollower-Vorlage in
+The next human step is the follower calibration with an explicit
+project path and COM13. Before ENTER at the first prompt, the SO reference pose must be
+matched on the NexArm; the current diagnostic pose must not be taken over unchecked as the
+zero point. The pinned SOFollower template in
 `lerobot/src/lerobot/robots/so_follower/so_follower.py`, `_HOMING_POSITION_DIAGRAM`,
-zeigt einen senkrechten Oberarm und waagerechten Unterarm. Die Übertragung auf
-den realen NexArm sowie Handgelenk-/Basisrichtung und Vorzeichen bleiben vor Ort
-zu prüfen. Nach der Nullpunktaufnahme folgen erst die manuellen Bewegungsbereiche.
+shows a vertical upper arm and a horizontal forearm. The transfer to
+the real NexArm as well as wrist/base direction and signs remain to be
+checked on site. Only after the zero point capture do the manual ranges of motion follow.
 
-### Beweglichkeit bestätigt, Abbruch wegen Greifer-Sprung während Basisaufnahme
+### Movability confirmed, abort due to gripper jump during base capture
 
-Der Nutzer korrigiert die vorherige Meldung über blockierte Gelenke: Manuelles
-Bewegen funktioniert im laufenden Kalibrierdialog. Während `shoulder_pan`
-aufgenommen wird, zeigt die Basis mindestens `min=2053, max=3465`. Am
-13.11.2026 um 16:02:44 bricht die Kalibrierung jedoch mit einer vom **gripper**
-gemeldeten Diskontinuität ab. Die bisherige Fehlermeldung enthielt die beiden
-auslösenden Greiferwerte nicht. Somit sind ein tatsächlicher Encoderübergang,
-ein einzelner unplausibler Messwert oder eine andere Abtastdiskontinuität nicht
-unterscheidbar. Kein Schluss, dass die Basis zu schnell bewegt wurde.
+The user corrects the earlier report about blocked joints: manual
+movement works in the running calibration dialog. While `shoulder_pan`
+is being captured, the base shows at least `min=2053, max=3465`. On
+2026-11-13 at 16:02:44, however, the calibration aborts with a discontinuity
+reported by the **gripper**. The previous error message did not contain the two
+triggering gripper values. Thus an actual encoder transition,
+a single implausible measurement or another sampling discontinuity cannot be
+distinguished. No conclusion that the base was moved too fast.
 
-Die vorhandene Routine überwacht wie vereinbart alle sechs Achsen. Deshalb
-kann ein anderes Gelenk als die gerade genannte Aufnahmeachse den Abbruch
-auslösen. Ein Sprung von mehr als 2048 Ticks ist innerhalb des festgelegten
-Follower-Greiferbereichs 1195..2833 nicht möglich; mindestens ein Wert wäre dann
-außerhalb dieses Bereichs. Die tatsächlichen Werte fehlen aber im Nutzerlog.
-Diese Erkenntnis rechtfertigt weder stilles Verwerfen einer Antwort noch
-Clipping, Entwrappen, einen höheren Schwellenwert oder einen Firmware-Fix.
+As agreed, the existing routine monitors all six axes. Therefore
+a joint other than the capture axis currently named can trigger the
+abort. A jump of more than 2048 ticks is not possible within the defined
+follower gripper range 1195..2833; at least one value would then be
+outside this range. The actual values, however, are missing from the user log.
+This finding justifies neither silently discarding a reply nor
+clipping, unwrapping, a higher threshold or a firmware fix.
 
-Ergänzt wurde ausschließlich die Diagnose: Der Abbruch nennt nun vorherigen und
-aktuellen Rohwert, vorzeichenbehaftete Differenz und beide vollständigen
-Sechser-Messvektoren. Vor dem Cleanup wird die laufende Statuszeile abgeschlossen.
-Die >2048-Regel, Überwachung aller Gelenke, Abbruch ohne Speichern, Torque-off-
-Kalibrierung und der Motorbus bleiben unverändert. Tests prüfen Greifersprünge
-in beiden Richtungen und den Abbruch mitten in der Basisaufnahme. Ein erneuter
-menschlicher Lauf soll bei Wiederholung die fehlenden Werte liefern; bei einem
-erneuten solchen Fehler keine weiteren kompletten Kalibrierungsversuche ohne
-Auswertung des konkreten Sprungs.
+Only the diagnostics were extended: the abort now names the previous and
+current raw value, the signed difference and both complete
+six-value measurement vectors. The running status line is finished before cleanup.
+The >2048 rule, monitoring of all joints, abort without saving, torque-off
+calibration and the motor bus remain unchanged. Tests check gripper jumps
+in both directions and the abort in the middle of the base capture. A renewed
+human run should provide the missing values if it recurs; in case of another
+such error, no further complete calibration attempts without
+evaluating the concrete jump.
 
-Der davor angesprochene Kamera-/Readback-Timingvergleich bleibt offen. Der
-gepinnt gelesene Standard-CLI hat eine Live-Schleifenzeit und einen CycleTimer-
-Abschlussbericht; sein Code-Default ist 60 Hz, unsere YAML setzt bereits 30 Hz.
-Das separate Rohwertskript hat diese Kamera-/Timingoptionen bisher nicht. Es
-wurden weder Kameraindizes geändert noch `readback_after_write` ohne Messung
-dauerhaft ausgeschaltet. Die normale Follower-/Leader-Kalibrierung ist noch
-nicht abgeschlossen.
+The camera/readback timing comparison mentioned before remains open. The
+standard CLI read at the pin has a live loop time and a CycleTimer
+final report; its code default is 60 Hz, our YAML already sets 30 Hz.
+The separate raw value script does not yet have these camera/timing options. Neither
+were camera indices changed nor was `readback_after_write` permanently
+switched off without measurement. The normal follower/leader calibration is not
+yet complete.
 
-Prüfung der erweiterten Sprungdiagnose: 85 Kalibrierungs-/Gerätetests bestanden,
-Ruff und `git diff --check` bestanden. Der Motorbus bleibt SHA-256-identisch zur
-Herstellerfassung. Die neu getesteten Grenzsprünge sind synthetische Fälle und
-keine nachträgliche Rekonstruktion des unbekannten tatsächlichen Greiferwerts.
+Check of the extended jump diagnostics: 85 calibration/device tests passed,
+Ruff and `git diff --check` passed. The motor bus stays SHA-256-identical to the
+vendor version. The newly tested boundary jumps are synthetic cases and
+not a retroactive reconstruction of the unknown actual gripper value.
 
-### Kamera-Teleoperation aus dem Fork übernehmen
+### Take over camera teleoperation from the fork
 
-Auftrag vom 13.11.2026: Kamera-Teleoperation aus dem vorhandenen Herstellerfork
-in dieses Repo übernehmen und an den aktuellen LeRobot-Pin anpassen. Als Quelle
-dienen `hiwonder-fork/src/lerobot/scripts/lerobot_teleoperate.py`, der dortige
-NexArm-Follower und `examples/nexarm/teleoperate.yaml`. Das vorhandene
-`scripts/teleoperate_raw.py` wird dafür um optionale Kameras erweitert; so ist
-der menschlich bestätigte Rohwertbetrieb auch vor Abschluss der Kalibrierung
-mit Bildern nutzbar. Die Kalibrierungsanforderung des normalen Plugins bleibt bestehen.
+Task from 2026-11-13: take over camera teleoperation from the existing vendor fork
+into this repo and adapt it to the current LeRobot pin. The sources
+are `hiwonder-fork/src/lerobot/scripts/lerobot_teleoperate.py`, the
+NexArm follower there and `examples/nexarm/teleoperate.yaml`. The existing
+`scripts/teleoperate_raw.py` is extended with optional cameras for this; this way
+the human-confirmed raw value operation can be used with images even before
+the calibration is completed. The calibration requirement of the normal plugin remains.
 
-Umsetzungsplan/API-Abgleich:
+Implementation plan/API comparison:
 
-- Kamera-Konfiguration über `--camera-config` aus `robot.cameras` einer vorhandenen
-  Teleoperations-YAML lesen und gegen die gepinnten OpenCV-Dataclasses prüfen.
-  Ports und Kalibrierungsfelder dieser YAML werden im Rohwertskript nicht übernommen.
-- Kamera-Factory am Pin aus `lerobot.cameras` verwenden. Wie im Fork zuerst
-  `read_latest()`, bei veraltetem Bild `async_read(timeout_ms=2000)` aufrufen.
-- Rerun über die aktuellen Visualisierungsfunktionen anbinden. Bei angegebenen
-  Kameras die Anzeige standardmäßig aktivieren; `--no-display-data` erlaubt den
-  Betrieb ohne Viewer. Die angezeigten Gelenkwerte bleiben Encoder-Rohwerte.
-- Kameras und Viewer vor dem Öffnen der Serial-Ports vorbereiten; beim Abbruch
-  auch teilweise verbundene Kameras freigeben. Mit Kamera-/Serial-Mocks prüfen,
-  einschließlich Kameraausfall und unverändertem Motor-Mapping/Readback.
+- Read the camera configuration via `--camera-config` from `robot.cameras` of an existing
+  teleoperation YAML and validate it against the pinned OpenCV dataclasses.
+  Ports and calibration fields of this YAML are not taken over in the raw value script.
+- Use the camera factory at the pin from `lerobot.cameras`. As in the fork, first call
+  `read_latest()`, and for a stale frame `async_read(timeout_ms=2000)`.
+- Connect Rerun via the current visualization functions. When cameras
+  are given, enable the display by default; `--no-display-data` allows
+  operation without a viewer. The displayed joint values remain encoder raw values.
+- Prepare cameras and viewer before opening the serial ports; on abort
+  also release partially connected cameras. Check with camera/serial mocks,
+  including camera failure and unchanged motor mapping/readback.
 
-Es gibt keine neue Abweichung am Motorprotokoll und keine geänderte Kamera-
-Indexzuordnung. `front=1`, `wrist=2`, 640×480/30 fps und MJPG bleiben die bereits
-freigegebenen, vom Menschen am Aufbau zu prüfenden Beispielwerte. Hardwaretests
-werden weiterhin ausschließlich von Menschen ausgeführt.
+There is no new deviation in the motor protocol and no changed camera
+index assignment. `front=1`, `wrist=2`, 640×480/30 fps and MJPG remain the already
+approved example values, to be checked by a human on the setup. Hardware tests
+are still run exclusively by humans.
 
-Umgesetzt im bestehenden Rohwertskript und in der README dokumentiert. Die
-36 gezielten Rohwert-/Kameratests prüfen unter anderem echte YAML-Decodierung,
-frei wählbare Namen/Indizes, Rerun-Ausgabe mit Rohwerten, BGR→RGB, Windows-
-Fallback, Betrieb ohne Viewer sowie Cleanup bei Kamera-/Serial-Fehlern und
-Strg+C. Kamera-Warmup-Fehler öffnen keinen Serial-Port. Die unveränderte
-Motorbefehlsfolge einschließlich Readback wird auch mit Kameras geprüft.
+Implemented in the existing raw value script and documented in the README. The
+36 targeted raw value/camera tests check, among other things, real YAML decoding,
+freely selectable names/indices, Rerun output with raw values, BGR→RGB, Windows
+fallback, operation without a viewer and cleanup on camera/serial errors and
+Ctrl+C. Camera warmup errors do not open a serial port. The unchanged
+motor command sequence including readback is also checked with cameras.
 
-Abschlussprüfung: gesamte Suite **185 Tests bestanden**, Ruff-Lint und
-Formatprüfung bestanden, `git diff --check` bestanden. CLI-Hilfe ohne
-Hardwarezugriff geprüft. Der Motorbus ist weiterhin SHA-256-identisch zur
-Herstellerquelle. Die tatsächliche Kamerazuordnung und Bildrate sind noch
-am Aufbau durch einen Menschen zu prüfen.
+Final check: whole suite **185 tests passed**, Ruff lint and
+format check passed, `git diff --check` passed. CLI help checked without
+hardware access. The motor bus is still SHA-256-identical to the
+vendor source. The actual camera assignment and frame rate still have to be
+checked on the setup by a human.
 
-Ergänzung zur Frage nach realen FPS: Im Rohwertskript eine optionale
-`--show-fps`-Terminalanzeige ergänzen. Abgeschlossene Teleoperationsdurchläufe
-über monotone verstrichene Zeit messen, einschließlich FPS-Begrenzung, Serial,
-Kameraabfrage und Rerun; einmal pro Sekunde anzeigen und beim Beenden eine
-Gesamtrate ausgeben. Das ist die erreichte Schleifenrate, keine Messung der
-unabhängigen Sensor-Bildrate. Kein zusätzlicher Kameraread und keine Änderung
-der Motorbefehle. Mit künstlich verzögerter Kommunikation und begrenzten
-Durchläufen ohne Hardware prüfen.
+Addition on the question of real FPS: add an optional
+`--show-fps` terminal display to the raw value script. Measure completed teleoperation iterations
+via monotonic elapsed time, including FPS limiting, serial,
+camera query and Rerun; display once per second and print an
+overall rate on exit. This is the achieved loop rate, not a measurement of the
+independent sensor frame rate. No additional camera read and no change
+to the motor commands. Check with artificially delayed communication and a limited
+number of iterations without hardware.
 
-Umgesetzt: `Measured FPS`, mittlere `loop`-/`work`-Zeiten in Millisekunden und
-Sollrate einmal pro Sekunde; `Overall FPS` am Ende. Die Gesamtmessung endet
-vor dem Serial-/Kamera-Cleanup. Tests bestätigen 5 FPS bei einer Begrenzung
-auf 5 sowie tatsächlich 10 FPS bei 100 ms künstlicher I/O-Zeit trotz Sollrate
-30. Kurze Läufe erhalten ebenfalls den Abschlusswert. Prüfung: **190 Tests
-bestanden**, Ruff-Lint/Format und `git diff --check` bestanden. Keine Hardware
-geöffnet; die Sensor-Bildrate bleibt damit weiterhin ungemessen.
+Implemented: `Measured FPS`, mean `loop`/`work` times in milliseconds and
+target rate once per second; `Overall FPS` at the end. The overall measurement ends
+before the serial/camera cleanup. Tests confirm 5 FPS with a limit
+of 5 as well as an actual 10 FPS with 100 ms of artificial I/O time despite a target rate
+of 30. Short runs also get the final value. Check: **190 tests
+passed**, Ruff lint/format and `git diff --check` passed. No hardware
+opened; the sensor frame rate therefore remains unmeasured.
 
-Logprüfung danach: Der menschliche Lauf zeigt 25..31 gemeldete FPS bei Soll
-30, etwa 24..30 ms Arbeitszeit, Rerun-Eviction am 1-GiB-Proxy-Limit und später
-einen gRPC-Transportfehler. Zwei lokale Softwarebefunde sind reproduzierbar:
-Python 3.12.10 verwendet hier für `monotonic()` GetTickCount64 mit 0,015625 s
-Auflösung; `perf_counter()` verwendet QueryPerformanceCounter mit 0,0000001 s
-Auflösung. Außerdem setzt der gepinnte Upstream-Bildlogger `static=True` und
-komprimiert Bilder standardmäßig nicht. Zwei RGB-Bilder 640×480 erzeugen bei
-30 Hz bereits ca. 55 MB/s reine Bilddaten. Das erklärt schnellen Speicherdruck,
-beweist aber nicht die Ursache des nachfolgenden Transportabbruchs.
+Log review afterwards: the human run shows 25..31 reported FPS at a target of
+30, about 24..30 ms work time, Rerun eviction at the 1 GiB proxy limit and later
+a gRPC transport error. Two local software findings are reproducible:
+Python 3.12.10 here uses GetTickCount64 for `monotonic()` with 0.015625 s
+resolution; `perf_counter()` uses QueryPerformanceCounter with 0.0000001 s
+resolution. In addition, the pinned upstream image logger sets `static=True` and
+does not compress images by default. Two RGB images at 640×480 already produce,
+at 30 Hz, approx. 55 MB/s of pure image data. This explains the fast memory pressure,
+but does not prove the cause of the subsequent transport abort.
 
-Korrekturplan: Nur die Zeitbasis des Rohwertskripts auf `perf_counter()`
-umstellen, einschließlich FPS-Begrenzung und Gesamtrate. Den Rerun-Livepfad
-lokal im Plugin implementieren: Bilder mit JPEG-Qualität 80 auf einer expliziten
-Zeitachse als zeitabhängige Daten loggen, Gelenkwerte ebenso zeitabhängig und
-das Kamera-/Kurvenlayout erhalten. Upstream, Serial-Protokoll, Mapping und
-Readback bleiben unverändert. Regression mit grob aufgelöster simulierter
-Windows-Uhr sowie Rerun-SDK-Tests ohne Viewerstart oder Hardware ergänzen.
-Der endliche Rerun-Historienpuffer darf weiterhin alte Daten verwerfen; eine
-Behebung des konkreten Transportfehlers wird ohne erneuten Hardwarelauf nicht
-behauptet.
+Correction plan: switch only the time base of the raw value script to `perf_counter()`,
+including FPS limiting and overall rate. Implement the Rerun live path
+locally in the plugin: log images with JPEG quality 80 on an explicit
+timeline as time-dependent data, log joint values as time-dependent too and
+keep the camera/plot layout. Upstream, serial protocol, mapping and
+readback remain unchanged. Add a regression test with a coarse-resolution simulated
+Windows clock as well as Rerun SDK tests without starting a viewer or hardware.
+The finite Rerun history buffer may still discard old data; a
+fix of the concrete transport error is not claimed without a new hardware
+run.
 
-Umgesetzt mit `RawTeleopViewer` in `src/lerobot_robot_nexarm/visualization.py`.
-Die Vorschau erhält weiterhin separate Kamerabilder und Rohwertkurven; Bilder
-und Skalare werden mit `static=False` auf `teleop_time` geloggt. JPEG betrifft
-ausschließlich die Anzeige. Die FPS-Regression simuliert eine 15,625-ms-Uhr
-neben einer präzisen Uhr und prüft korrekte 30 FPS bei 25 ms Arbeitszeit.
-Weitere Tests nutzen echte SDK-Archetypen und JPEG-Kodierung bei gemockten
-Logging-/Verbindungsfunktionen und prüfen das Cleanup nach Layoutfehlern.
-Abschluss: **195 Tests bestanden**, Ruff-Lint/Format und `git diff --check`
-bestanden. Keine Kamera, kein Serial-Port und kein Rerun-Viewer wurde geöffnet.
+Implemented with `RawTeleopViewer` in `src/lerobot_robot_nexarm/visualization.py`.
+The preview still gets separate camera images and raw value plots; images
+and scalars are logged with `static=False` on `teleop_time`. JPEG affects
+only the display. The FPS regression test simulates a 15.625 ms clock
+alongside a precise clock and checks correct 30 FPS at 25 ms work time.
+Further tests use real SDK archetypes and JPEG encoding with mocked
+logging/connection functions and check cleanup after layout errors.
+Conclusion: **195 tests passed**, Ruff lint/format and `git diff --check`
+passed. No camera, no serial port and no Rerun viewer was opened.
 
-Der folgende menschliche Lauf erreicht 493 Durchläufe in 19,78 s, also
-24,9 Hz. Die Arbeitszeit liegt meist bei 38..43 ms und damit über dem
-33,3-ms-Budget für 30 Hz; die FPS-Wartepause entfällt fast vollständig.
-Nach einem gRPC-Abbruch werden noch 29,7 Hz bei 29,3 ms Arbeit gemeldet.
-Der Nutzer bestätigt ausdrücklich, das Rerun-Fenster selbst geschlossen zu
-haben. Damit sind der Verbindungsabbruch und die Flush-Fehler beim Beenden
-erklärt; dieser Lauf belegt keinen spontanen Viewer-Absturz.
+The following human run achieves 493 iterations in 19.78 s, i.e.
+24.9 Hz. The work time is mostly 38..43 ms and thus above the
+33.3 ms budget for 30 Hz; the FPS wait pause is almost entirely eliminated.
+After a gRPC abort, 29.7 Hz at 29.3 ms of work are still reported.
+The user explicitly confirms having closed the Rerun window themselves.
+This explains the connection abort and the flush errors on exit;
+this run does not demonstrate a spontaneous viewer crash.
 
-Softwaremessung ohne Hardware oder Viewer: Rerun SDK 0.33.1, zwei synthetische
-RGB-Bilder 640×480 mit Zufallsinhalt, jeweils 20 Messungen nach vier Warmups,
-Rerun-Logging und Verbindung vollständig gemockt. Median für zwölf Skalare
-0,49 ms; zwei JPEG-Bilder plus zwölf Skalare 13,66 ms; reine Vorbereitung
-beider JPEG-Bilder 12,54 ms. Das weist CPU-Aufwand im synchronen Vorschaupfad
-nach. Die Zahlen sind keine Messung des echten Kamerainhalts oder der
-Transport-/Viewer-Kosten. Die Anzeigekosten am Arm sind noch über denselben
-Aufruf mit aktiven Kameras und `--no-display-data --duration=10` abzugleichen.
-Aus diesem Log werden keine weiteren Treiber- oder Timingänderungen abgeleitet.
+Software measurement without hardware or viewer: Rerun SDK 0.33.1, two synthetic
+RGB images 640×480 with random content, 20 measurements each after four warmups,
+Rerun logging and connection fully mocked. Median for twelve scalars
+0.49 ms; two JPEG images plus twelve scalars 13.66 ms; preparation alone of
+both JPEG images 12.54 ms. This demonstrates CPU cost in the synchronous preview path.
+The numbers are not a measurement of real camera content or of the
+transport/viewer costs. The display costs at the arm still have to be compared via the same
+invocation with active cameras and `--no-display-data --duration=10`.
+No further driver or timing changes are derived from this log.
 
-## 17. Wrist-roll-Sprung und Greiferwert außerhalb der bisherigen Annahme
+## 17. Wrist-roll jump and gripper value outside the previous assumption
 
-Der nächste menschliche Kalibrierlauf am 13.11.2026 um 16:11:08 erreicht
-`wrist_roll`. Davor wurde für `wrist_flex` 664..3150 angezeigt. Für wrist_roll
-stehen bereits 172..3960 im überwachten Bereich. Der konkrete Abbruch lautet
-2798 -> 199, Differenz -2599 Ticks. Die vollständigen Messungen sind:
+The next human calibration run on 2026-11-13 at 16:11:08 reaches
+`wrist_roll`. Before that, 664..3150 was shown for `wrist_flex`. For wrist_roll,
+172..3960 is already in the monitored range. The concrete abort reads
+2798 -> 199, difference -2599 ticks. The complete measurements are:
 
 ```text
-vorher: [1968, 3254, 2622, 3012, 2798, 1192]
-danach: [1968, 3254, 2622, 3012,  199, 1192]
+before: [1968, 3254, 2622, 3012, 2798, 1192]
+after:  [1968, 3254, 2622, 3012,  199, 1192]
 ```
 
-Nur wrist_roll ändert sich zwischen diesen beiden Vektoren. Der große Sprung
-begründet den vereinbarten konservativen Abbruch, beweist mit diesen beiden
-Stützstellen aber keinen tatsächlichen Übergang direkt an 4095/0. Es wird weder
-entwrappt noch die Schwelle erhöht. Für die bisherige Kalibrierung ist ein
-zusammenhängender benutzter wrist_roll-Bereich ohne Encoderübergang erforderlich,
-der den gewählten Referenznullpunkt enthält. Kein weiterer kompletter Versuch,
-bevor die beiden folgenden Punkte getrennt geprüft sind.
+Only wrist_roll changes between these two vectors. The large jump
+justifies the agreed conservative abort, but with these two sample points it
+does not prove an actual transition directly at 4095/0. There is no unwrapping
+and no raising of the threshold. The current calibration requires a
+contiguous used wrist_roll range without an encoder transition that
+contains the chosen reference zero point. No further complete attempt
+before the two following points have been checked separately.
 
-**Neue offene Hardwarefrage:** Der Follower-Greifer meldet in beiden Paketen
-1192. Das liegt drei Ticks unter der in AGENTS.md festgelegten Grenze 1195.
-Die derzeitige Follower-Validierung würde eine gemessene Kalibrierung mit diesem
-Minimum ebenfalls ablehnen; auch der erfasste Referenzpunkt muss im Bereich
-liegen. Ist 1192 ein wiederholt erreichter mechanischer Endpunkt/Messabweichung,
-und gilt die Herstellergrenze 1195..2833 ausschließlich für gesendete Ziele?
-Vor einer Anpassung der Kalibrierungsregeln tatsächliche ruhende und manuell
-erreichte Greiferwerte messen und mit dem Nutzer klären. Keine automatische
-Erweiterung oder Begrenzung der Messdaten auf die bisherigen Konstanten.
+**New open hardware question:** The follower gripper reports 1192 in both packets.
+That is three ticks below the limit 1195 set in AGENTS.md.
+The current follower validation would also reject a measured calibration with this
+minimum; the captured reference point must also lie within the range.
+Is 1192 a repeatedly reached mechanical end point/measurement deviation,
+and does the vendor limit 1195..2833 apply exclusively to sent targets?
+Before adjusting the calibration rules, measure actual resting and manually
+reached gripper values and clarify with the user. No automatic
+widening of the measured data, and no clamping of it to the previous constants.
 
-Zur Messung erhält ausschließlich die bestehende menschliche Diagnose
-`--reads=100 --read-interval=0.2`: mehr Positionsabfragen mit expliziter Pause
-zwischen den Abfragen und abschließender Min/Max-Tabelle aller sechs Gelenke.
-Das ergibt bei schnellen Antworten rund 20 Sekunden Beobachtungszeit. Default
-bleibt drei Abfragen ohne zusätzliche Pause. Protokoll, Antworttimeout, Bridge-
-und Torque-off-Befehle bleiben unverändert. Es werden weiterhin weder CMD 97
-noch Torque-on gesendet. Die Min/Max-Werte werden nur angezeigt und weder als
-Kalibrierung gespeichert noch gefiltert. Werte ohne Positionsantwort gehen nicht
-in die Statistik ein; bekannte Firmware-Prüfsummentoleranz bleibt erhalten.
+For the measurement, only the existing human diagnostic gets
+`--reads=100 --read-interval=0.2`: more position queries with an explicit pause
+between the queries and a final min/max table of all six joints.
+With fast replies this gives roughly 20 seconds of observation time. The default
+stays at three queries without an additional pause. Protocol, reply timeout, bridge
+and torque-off commands stay unchanged. Neither CMD 97 nor torque-on is
+sent, as before. The min/max values are only displayed and are neither stored as a
+calibration nor filtered. Values without a position reply are not included
+in the statistics; the known firmware checksum tolerance is preserved.
 
-Für den nächsten menschlichen Test den Arm abstützen, wrist_roll ruhig halten
-und nur den Greifer langsam ohne Kraft durch seinen benutzbaren Bereich bewegen:
+For the next human test, support the arm, keep wrist_roll still
+and move only the gripper slowly, without force, through its usable range:
 
 ```powershell
 uv run --directory C:\Users\mario\robot\lerobot-nexarm --locked python scripts/diagnose_nexarm.py --port=COM13 --reads=100 --read-interval=0.2
 ```
 
-Zur Auswertung genügt zunächst die abschließende Tabelle, insbesondere die
-Zeile `gripper: min=..., max=...`. Ein wirklicher gemessener Greiferbereich und
-die mechanische Richtung wurden bislang noch nicht abschließend bestätigt.
+For the evaluation, the final table is sufficient at first, in particular the
+line `gripper: min=..., max=...`. An actually measured gripper range and
+the mechanical direction have not yet been conclusively confirmed.
 
-Softwareprüfung der Diagnoseergänzung: 103 Diagnose-/Kalibrierungstests
-bestanden. Neue Mocks prüfen explizite Pausen zwischen Abfragen, unverändert
-angezeigte Greiferwerte unter 1195, Min/Max bei fehlenden Antworten und ungültige
-Argumente vor Portöffnung. Ruff und `git diff --check` bestanden; Motorbus-
-SHA-256 weiterhin unverändert. Es wurde kein echter Hardwareaufruf ausgeführt.
+Software check of the diagnostic addition: 103 diagnostic/calibration tests
+passed. New mocks check explicit pauses between queries, gripper values below 1195
+displayed unchanged, min/max with missing replies and invalid
+arguments before the port is opened. Ruff and `git diff --check` passed; motor bus
+SHA-256 still unchanged. No real hardware call was executed.
 
-### 100 Antworten, aber auffällige Randwerte im Min/Max-Ergebnis
+### 100 replies, but conspicuous edge values in the min/max result
 
-Der Nutzer liefert das Ergebnis des längeren Diagnoseaufrufs: 100/100
-Positionsabfragen beantwortet. Die Tabelle zeigt shoulder_pan 0..1963,
+The user provides the result of the longer diagnostic run: 100/100
+position queries answered. The table shows shoulder_pan 0..1963,
 shoulder_lift 3255..4095, elbow_flex 2636..4095, wrist_flex 3034..4095,
-wrist_roll 544..1411 und gripper 1191..4095. Ob außer dem Greifer andere Gelenke
-bewegt oder durch fehlende Abstützung abgesenkt wurden, ist nicht bestätigt.
-Diese Tabellenwerte dürfen noch nicht als kalibrierte mechanische Grenzen
-übernommen werden; insbesondere ist gripper=4095 außerhalb der bisherigen
-Herstellerannahme.
+wrist_roll 544..1411 and gripper 1191..4095. Whether joints other than the gripper
+were moved or lowered due to missing support is not confirmed.
+These table values must not yet be adopted as calibrated mechanical limits;
+in particular, gripper=4095 is outside the previous
+vendor assumption.
 
-Die beiden tatsächlich mitgelieferten letzten RX-Frames enthalten dagegen nur
-Werte innerhalb 0..4095: `[1963,3255,2636,3034,1411,1192]` bzw.
-`[1963,3255,2636,3034,1410,1192]`. Beide vollständigen Prüfsummen wurden direkt
-nachgerechnet und stimmen (0xAE bzw. 0xAF). Die auslösenden früheren 0-/4095-
-Samples samt RX-Payload fehlen im Ausschnitt.
+The two last RX frames actually provided, however, contain only
+values within 0..4095: `[1963,3255,2636,3034,1411,1192]` and
+`[1963,3255,2636,3034,1410,1192]` respectively. Both full checksums were directly
+recomputed and match (0xAE and 0xAF respectively). The earlier triggering 0/4095
+samples, including their RX payload, are missing from the excerpt.
 
-**Wichtiger Befund im unverändert übernommenen alten Treiber:**
-`bus.py:read_positions()` decodiert sechs vorzeichenbehaftete 16-Bit-Werte und
-begrenzt jeden anschließend auf 0..4095. Deshalb können negative Drahtwerte als
-0 und Werte über 4095 als 4095 in der Tabelle erscheinen. Das ist kein neu
-eingeführter Portierungsunterschied. Die vorherige Formulierung, Werte würden
-im Diagnose-Min/Max nicht gefiltert, war insofern ungenau: Die Diagnose nimmt
-keine weitere Begrenzung vor, erhält aber bereits vom Originaltreiber begrenzte
-Werte. 100/100 ist daher ein Antwortzähler, keine numerische Qualitätsprüfung.
+**Important finding in the old driver, adopted unchanged:**
+`bus.py:read_positions()` decodes six signed 16-bit values and
+then clamps each one to 0..4095. That is why negative wire values can appear as
+0 and values above 4095 as 4095 in the table. This is not a newly
+introduced porting difference. The previous statement that values would not
+be filtered in the diagnostic min/max was imprecise in this respect: the diagnostic performs
+no further clamping, but already receives values clamped by the original driver.
+100/100 is therefore a reply counter, not a numerical quality check.
 
-Nächster Schritt ohne erneuten Hardwarelauf: aus der vorhandenen Terminalausgabe
-ein früheres `POSITIONS` mit 0 oder 4095 und den zugehörigen vollständigen
-`RX buffer` anfordern. Daraus lässt sich unterscheiden, ob bereits der Drahtwert
-ungültig war oder der Grenzwert selbst übertragen wurde. Keine Verbreiterung
-der Greifergrenzen, kein Entwrappen und kein stilles Verwerfen von Messungen
-allein aufgrund der zusammengefassten Min/Max-Werte.
+Next step without a new hardware run: request from the existing terminal output
+an earlier `POSITIONS` with 0 or 4095 and the corresponding complete
+`RX buffer`. From that, it can be distinguished whether the wire value was already
+invalid or the limit value itself was transmitted. No widening
+of the gripper limits, no unwrapping and no silent discarding of measurements
+based solely on the summarized min/max values.
 
-Der Nutzer vermutet als Erklärung eine mechanisch mögliche volle oder mehrfache
-Umdrehung. Für wrist_roll ist damit ein Encoderübergang plausibel, aber weder
-das konkrete Gelenk noch ein Mehrturn-Datenformat sind anhand dieser Aussage
-nachgewiesen. Ein Single-Turn-Übergang 4095 -> 0 verlässt den 12-Bit-Bereich
-nicht; er überschreitet die Grenze seiner linearen Darstellung. Ob die Firmware
-stattdessen vorzeichenbehaftete Mehrturn-Werte sendet, bleibt anhand eines
-auffälligen RX-Frames zu prüfen. Diese Fälle nicht mit dem Clipping des alten
-Treibers gleichsetzen.
+The user suspects a mechanically possible full or multiple
+rotation as the explanation. For wrist_roll, an encoder transition is therefore plausible, but neither
+the specific joint nor a multi-turn data format is proven
+by this statement. A single-turn transition 4095 -> 0 does not leave the 12-bit range;
+it crosses the boundary of its linear representation. Whether the firmware
+instead sends signed multi-turn values remains to be checked using a
+conspicuous RX frame. Do not equate these cases with the clamping of the old
+driver.
 
-Der freigegebene Kalibrierungsansatz unterstützt weiterhin ausschließlich einen
-zusammenhängenden verwendeten Rohbereich ohne Encoderübergang, der die gewählte
-Referenzpose einschließt. Beim Kalibrieren daher keine vollständigen Runden
-erzwingen und vor der Encodergrenze umkehren. Die Greiferwerte 1191..4095 und
-die Randwerte anderer Achsen sind durch eine mögliche wrist_roll-Umdrehung
-noch nicht erklärt. Für echte Mehrturn-Unterstützung wären zunächst unveränderte
-Drahtwerte und anschließend eine gesondert festgelegte Winkel-/Kalibrierungs-
-darstellung nötig; der Wrap-Schutz wird nicht allein aufgrund der Vermutung
-entfernt und die bisherigen Greifergrenzen werden nicht automatisch erweitert.
+The approved calibration approach still supports only a
+contiguous used raw range without an encoder transition that includes the chosen
+reference pose. When calibrating, therefore, do not force full rotations
+and reverse before the encoder boundary. The gripper values 1191..4095 and
+the edge values of other axes are not yet explained by a possible wrist_roll rotation.
+Real multi-turn support would first require unmodified
+wire values and then a separately defined angle/calibration
+representation; the wrap protection is not removed based on the suspicion alone,
+and the previous gripper limits are not widened automatically.
 
-### Gespeicherter Ruhetest vollständig ausgewertet
+### Saved resting test fully evaluated
 
-Der Nutzer liefert einen neuen ruhenden Lauf; zusätzlich liegt dessen gesamte
-Ausgabe in `.uv-cache/positions-check.log` vor. Die Datei wurde ohne Serial-
-Zugriff direkt gelesen (UTF-16) und sämtliche 100 RX-Frames unabhängig als sechs
-vorzeichenbehaftete Little-Endian-Werte **vor dem Treiber-Clipping** decodiert.
-Alle 100 Frames haben exakt den CMD-96-Aufbau mit zwölf Payloadbytes und eine
-korrekte vollständige Prüfsumme. Keine Timeouts, keine Werte außerhalb 0..4095.
+The user provides a new resting run; in addition, its complete
+output is available in `.uv-cache/positions-check.log`. The file was read directly without serial
+access (UTF-16), and all 100 RX frames were independently decoded as six
+signed little-endian values **before the driver clamping**.
+All 100 frames have exactly the CMD 96 structure with twelve payload bytes and a
+correct full checksum. No timeouts, no values outside 0..4095.
 
-Die aus den Drahtwerten berechneten Bereiche stimmen mit der Ausgabe überein:
+The ranges computed from the wire values match the output:
 
-| Gelenk | Min | Max |
+| Joint | Min | Max |
 | --- | ---: | ---: |
 | shoulder_pan | 2076 | 2076 |
 | shoulder_lift | 3300 | 3310 |
@@ -1715,244 +1712,244 @@ Die aus den Drahtwerten berechneten Bereiche stimmen mit der Ausgabe überein:
 | wrist_roll | 1053 | 1054 |
 | gripper | 2782 | 2784 |
 
-Damit ist in diesem Ruhetest eine stabile Kommunikation ohne die zuvor
-beobachteten Randwert-Ausreißer belegt. Eine Ursache ausschließlich bei Bewegung,
-Mehrturn-Werte oder ein Fehler unter anderen Bedingungen sind dadurch noch nicht
-nachgewiesen. Der Ruhetest misst keine mechanischen Endpunkte.
+This resting test thus demonstrates stable communication without the previously
+observed edge-value outliers. A cause occurring exclusively during movement,
+multi-turn values or an error under other conditions are not yet
+proven by this. The resting test does not measure mechanical end points.
 
-Als nächsten unterscheidenden menschlichen Test nur den Greifer langsam bewegen,
-alle übrigen Gelenke abgestützt ruhig halten und denselben 100er-Lauf in
-`.uv-cache/positions-gripper.log` speichern. Die getrennte Datei erhält die
-Ruhemessung für einen direkten Vergleich. Der Agent wertet anschließend wieder
-die vollständigen Drahtwerte aus; keine neue Kalibrierung und keine Änderung
-der bisherigen Grenzwerte aus dem Ruhetest ableiten.
+As the next distinguishing human test, move only the gripper slowly,
+keep all other joints supported and still, and save the same 100-read run to
+`.uv-cache/positions-gripper.log`. The separate file preserves the
+resting measurement for a direct comparison. The agent then again evaluates
+the complete wire values; derive no new calibration and no change
+to the previous limit values from the resting test.
 
-## 18. Ungültiges erstes Positionspaket mit gültiger Prüfsumme nachgewiesen
+## 18. Invalid first position packet with valid checksum demonstrated
 
-Die vollständige Datei `.uv-cache/positions-gripper.log` wurde nach dem
-menschlichen Test direkt ausgewertet. Es gibt 100 CMD-96-Antworten mit korrekten
-vollständigen Prüfsummen. Das **erste Paket** ist jedoch semantisch ungültig:
+The complete file `.uv-cache/positions-gripper.log` was evaluated directly after the
+human test. There are 100 CMD 96 replies with correct
+full checksums. The **first packet**, however, is semantically invalid:
 
 ```text
 ff ff ff 0e 60 01 00 ff ff cd 52 01 40 20 02 00 20 f1
-vorzeichenbehaftet: [1, -1, 21197, 16385, 544, 8192]
-alter Treiber:     [1,  0,  4095,  4095, 544, 4095]
+signed:     [1, -1, 21197, 16385, 544, 8192]
+old driver: [1,  0,  4095,  4095, 544, 4095]
 ```
 
-Damit sind die zuvor verdächtigen 0-/4095-Anzeigen mindestens für diesen
-konkreten Datensatz durch das Begrenzen ungültiger Drahtwerte erklärt. Das ist
-kein Nachweis einer mechanischen 360-Grad-Bewegung. Warum das Gerät das Paket
-mit gültiger Prüfsumme erzeugt, ist weiter offen; weder Firmwareursache noch
-Verdrahtungsursache werden daraus behauptet. Eine bloße Prüfsummenprüfung reicht
-hier nachweislich nicht aus.
+The previously suspicious 0/4095 readings are thus explained, at least for this
+specific data set, by the clamping of invalid wire values. This is
+no proof of a mechanical 360-degree movement. Why the device produces the packet
+with a valid checksum remains open; neither a firmware cause nor a
+wiring cause is claimed from this. A mere checksum check is demonstrably
+not sufficient here.
 
-Die übrigen 99 Antworten liegen innerhalb 0..4095. Der Greifer bleibt dort
-2782..2784; damit wurde kein ausreichender Greiferweg gemessen. Der Nutzer sagt,
-er habe nicht darauf geachtet, ob die Backen tatsächlich bewegt wurden. Es gibt
-somit weiterhin keinen bestätigten vollständigen Greiferbereich.
+The remaining 99 replies lie within 0..4095. The gripper stays at
+2782..2784 there; thus no sufficient gripper travel was measured. The user says
+they did not pay attention to whether the jaws were actually moved. There is
+therefore still no confirmed complete gripper range.
 
-Umgesetzte Korrektur vor weiteren Kalibrierungsversuchen:
+Correction implemented before further calibration attempts:
 
-- Den originalen `bus.py` samt dessen Firmware-Prüfsummentoleranz unverändert
-  lassen. Ein eigener `ValidatedNexArmMotorsBus` prüft Positionsantworten vor
-  dessen Begrenzung auf passenden CMD 96, genau zwölf Payloadbytes und sechs
-  Werte innerhalb der festgelegten Hardwaredomäne 0..4095.
-- Ungültige Antworten mit Inhalt und Warnung verwerfen und zählen. Dafür die
-  bereits vorhandenen maximal drei Leseversuche und ihre Wartezeiten verwenden;
-  keine unbegrenzten Wiederholungen, kein Ersatz durch zwischengespeicherte oder
-  erfundene Positionen. Nach drei erfolglosen Versuchen bleibt es beim Fehler.
-- Follower, Leader, Rohwert-Teleoperation und Diagnose an diese Prüfung anbinden.
-  Dies ist eine offen dokumentierte Eingangsvalidierung aufgrund eines konkreten
-  fehlerhaften Frames, keine Änderung von Frames, Torque-/Bridge-Befehlen,
-  Baudrate oder gültigen Gelenkwerten.
-- 0 und 4095 selbst bleiben erlaubt. Werte wie gripper=1191/1192 werden nicht
-  verworfen, weil sie innerhalb der 12-Bit-Domäne liegen. Die separate Frage der
-  Greifer-Kalibriergrenzen bleibt unverändert offen; echte Wrap-Sprünge zwischen
-  gültigen Werten bleiben vom Kalibrierungswächter erfasst.
-- Den exakten geloggten Frame als Regression verwenden, einschließlich der
-  folgenden gültigen Antwort, dauernd ungültiger Antworten, Grenzwerten und der
-  bekannten kurzen Leader-Prüfsumme. Echte Serial-Ports bleiben in Tests gesperrt.
+- Leave the original `bus.py`, including its firmware checksum tolerance, unchanged.
+  A dedicated `ValidatedNexArmMotorsBus` checks position replies before
+  its clamping for a matching CMD 96, exactly twelve payload bytes and six
+  values within the defined hardware domain 0..4095.
+- Discard and count invalid replies, with their content and a warning. For this, use the
+  already existing maximum of three read attempts and their wait times;
+  no unlimited retries, no substitution with cached or
+  invented positions. After three unsuccessful attempts, the error stands.
+- Connect follower, leader, raw-value teleoperation and diagnostic to this check.
+  This is an openly documented input validation based on a concrete
+  faulty frame, not a change to frames, torque/bridge commands,
+  baud rate or valid joint values.
+- 0 and 4095 themselves remain allowed. Values like gripper=1191/1192 are not
+  discarded because they lie within the 12-bit domain. The separate question of the
+  gripper calibration limits remains open, unchanged; real wrap jumps between
+  valid values remain caught by the calibration guard.
+- Use the exact logged frame as a regression, including the
+  following valid reply, persistently invalid replies, limit values and the
+  known short leader checksum. Real serial ports stay blocked in tests.
 
-Die Prüfung liegt in `validated_bus.py` vor der alten Begrenzung in `_send`.
-Follower und Leader sowie die beiden menschlichen Rohwert-/Diagnoseskripte
-verwenden diesen abgeleiteten Bus. Die Diagnose gibt zusätzlich
-`Rejected invalid position replies: N` aus. Jeder ungültige Datensatz erzeugt
-eine Warnung mit Original-Payload; er wird nicht still entfernt. Dauerhaft
-ungültige Antworten enden nach den vorhandenen drei Versuchen im Lesefehler.
+The check sits in `validated_bus.py` before the old clamping in `_send`.
+Follower and leader as well as the two human raw-value/diagnostic scripts
+use this derived bus. The diagnostic additionally prints
+`Rejected invalid position replies: N`. Every invalid data set produces
+a warning with the original payload; it is not removed silently. Persistently
+invalid replies end in a read error after the existing three attempts.
 
-Softwareprüfung: vollständige aktuelle Suite **205 bestanden**. Der exakte
-geloggte fehlerhafte Frame wird vor dem Begrenzen verworfen, die nachfolgende
-gültige Antwort unverändert zurückgegeben und eine einzelne Zurückweisung
-gezählt. Weitere Regressionen decken drei ungültige Antworten, falschen CMD,
-falsche Länge, erlaubte Randwerte und kurze Leader-Prüfsummen ab. Die Diagnose-
-Statistik enthält das verworfene Paket nicht mehr. Ruff und `git diff --check`
-bestanden. `bus.py` bleibt SHA-256
+Software check: full current suite **205 passed**. The exact
+logged faulty frame is discarded before clamping, the following
+valid reply is returned unchanged and a single rejection is
+counted. Further regressions cover three invalid replies, wrong CMD,
+wrong length, allowed edge values and short leader checksums. The diagnostic
+statistics no longer contain the discarded packet. Ruff and `git diff --check`
+passed. `bus.py` remains SHA-256
 `d53a53ba1f61fa9584b203e25c30227a184a4de011b64d2ad4e0441b1c155b40`.
 
-Diese Korrektur beseitigt die nachgewiesene Übernahme dieses ungültigen Pakets,
-nicht die unbekannte Ursache im Gerät. Sie bestätigt noch keinen vollständigen
-Greiferweg und keine fertige Kalibrierung. Der Nutzer hat die sichtbare Bewegung
-der Backen im Messlauf nicht beobachtet; eine gezielte Greifermessung mit
-beobachteter Öffnung/Schließung bleibt der nächste menschliche Schritt.
+This correction eliminates the demonstrated adoption of this invalid packet,
+not the unknown cause in the device. It does not yet confirm a complete
+gripper travel or a finished calibration. The user did not observe the visible movement
+of the jaws during the measurement run; a targeted gripper measurement with
+observed opening/closing remains the next human step.
 
 ## 19. Cloud bridge
 
-Die am 13.11.2026 korrigierte `../CLOUD_BRIDGE.md` erweitert den bisherigen
-Auftrag ausdrücklich um eine synchrone F3A-Cloud-Brücke. Alle neuen Module
-kommen nach `scripts/cloud/`; das separate inference-Grundgerüst und vastai
-bleiben Referenzen. Keine echten Vast-Instanzen starten/stoppen/löschen, keine
-echten SSH-Verbindungen und keine Hardwaretests durch den Agenten. Die
-Protokoll-, Kalibrierungs- und Normierungsregeln des Plugins bleiben bestehen.
+The `../CLOUD_BRIDGE.md` corrected on 2026-11-13 explicitly extends the previous
+assignment with a synchronous F3A cloud bridge. All new modules
+go into `scripts/cloud/`; the separate inference scaffold and vastai
+remain references. No starting/stopping/deleting of real Vast instances, no
+real SSH connections and no hardware tests by the agent. The
+protocol, calibration and normalization rules of the plugin remain in place.
 
-Plan vor Implementierung:
+Plan before implementation:
 
-1. Gemeinsame, begrenzte JSON-Schemas und JPEG-Konvertierung; HTTP-Server nur
-   auf 127.0.0.1:8000 mit `/health`, `/predict`, Lade-/Warmupstatus und GPU-Lock.
-   Mockmodus ohne Modell-/CUDA-Import. GPU-Imports ausschließlich im Real-Backend.
-2. F3A mit lokalen SO-101-/Encoderpfaden laden, optional lokaler PEFT-Adapter und
-   Text-Encoder-Offload; Policy und gekoppelte Prozessoren je Anfrage zurücksetzen,
-   vollständigen Chunk vorhersagen, postprocessen und 32 absolute Aktionen liefern.
-3. Laptop-Client mit bestehendem normiertem Follower, explizit scene/wrist,
-   standardmäßig dry-run, 5-s-Timeout, Sprungprüfung gegen frisch gemessenen
-   Zustand, 30-Hz-Ausführung, letzter tatsächlich gesendeter Aktion als Anker,
-   Laufzeitlimit, JSONL und optionaler Aufzeichnung ausgeführter Aktionen.
-   Fehlende Kalibrierung vor dem Connect melden; kein Rohwert-Bypass für F3A.
-4. Vast-Sitzungsskripte mit expliziter .env, SDK, direktem SSH-Endpunkt oder Proxy,
-   tmux, Hintergrundtunnel und Health-Polling; saubere Stop-/Destroy-Trennung.
-   Nur die menschlich ausgeführten Skripte dürfen reale Cloud-Aktionen auslösen.
-5. Schema-, Bild-, API-/Client- und Sitzungstests mit Mock-Modell, Fake-Follower,
-   Fake-SDK und Fake-SSH; zusätzlich separater realer GPU-Äquivalenztest für Chunk
-   versus 32 sequenzielle select_action-Aufrufe. Doku und Beispiele fertigstellen.
+1. Shared, bounded JSON schemas and JPEG conversion; HTTP server only
+   on 127.0.0.1:8000 with `/health`, `/predict`, load/warmup status and GPU lock.
+   Mock mode without model/CUDA import. GPU imports exclusively in the real backend.
+2. Load F3A with local SO-101/encoder paths, optional local PEFT adapter and
+   text encoder offload; reset the policy and coupled processors per request,
+   predict the full chunk, postprocess and return 32 absolute actions.
+3. Laptop client with the existing normalized follower, explicit scene/wrist,
+   dry-run by default, 5 s timeout, jump check against freshly measured
+   state, 30 Hz execution, last actually sent action as anchor,
+   runtime limit, JSONL and optional recording of executed actions.
+   Report missing calibration before connecting; no raw-value bypass for F3A.
+4. Vast session scripts with explicit .env, SDK, direct SSH endpoint or proxy,
+   tmux, background tunnel and health polling; clean stop/destroy separation.
+   Only the human-executed scripts may trigger real cloud actions.
+5. Schema, image, API/client and session tests with mock model, fake follower,
+   fake SDK and fake SSH; additionally a separate real GPU equivalence test for chunk
+   versus 32 sequential select_action calls. Finish docs and examples.
 
-Verifizierte Semantik am unveränderten LeRobot-Pin
+Verified semantics at the unchanged LeRobot pin
 `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`:
 
-- `ActionHistoryUnnormalizerProcessorStep.action()` unterstützt `(B,T,6)`.
-  Die fünf Delta-Kanäle werden per `cumsum(1) + output_anchor` integriert; der
-  Greiferkanal `-1` bleibt absolut. Kein eigener Integrator in unserer Brücke.
-- `ObservationHistoryNormalizerProcessorStep` setzt `output_anchor` auf die
-  letzte vorausgehende absolute Aktion aus `observation.command_history`.
-  Im Offlinepfad verlangt es genau `(B,n_obs_steps,6)`, passende Zustände und
-  Bilder. Der Online-Bootstrap wiederholt bei Episodenbeginn den ersten Zustand.
-- Die kleine config.json von SO-101-Revision
-  `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849` wurde über den bestehenden HF-Zugang
-  ohne Gewichte nach `.uv-cache/f3a-contract-c9` geladen und geprüft:
+- `ActionHistoryUnnormalizerProcessorStep.action()` supports `(B,T,6)`.
+  The five delta channels are integrated via `cumsum(1) + output_anchor`; the
+  gripper channel `-1` stays absolute. No integrator of our own in our bridge.
+- `ObservationHistoryNormalizerProcessorStep` sets `output_anchor` to the
+  last preceding absolute action from `observation.command_history`.
+  In the offline path it requires exactly `(B,n_obs_steps,6)`, matching states and
+  images. The online bootstrap repeats the first state at episode start.
+- The small config.json of SO-101 revision
+  `c9e13b2aca6a0a472b3ea03fd90cff32d3e85849` was downloaded via the existing HF access
+  without weights to `.uv-cache/f3a-contract-c9` and checked:
   **n_obs_steps=8**, chunk_size=42, n_action_steps=32, fps=30, conditioning=history,
   condition_on_past_actions=true, action_representation=delta, absolute_dims=[-1],
-  Kameras scene/wrist. Auch die ältere lokale e258-Revision erwartet acht Schritte.
-- Deshalb reicht die in der MD skizzierte einzelne Beobachtung mit einem
-  Vorgängerbefehl für diesen konkreten Checkpoint nicht. Rückwärtskompatible
-  Erweiterung um optionale vollständige `history`: der Client sendet acht
-  Bild-/Zustands-/Vorgängerbefehl-Sätze, gesammelt während der Steuerung.
-  Nur beim Episodenstart darf der erste Satz wie im Upstream-Bootstrap wiederholt
-  werden. Folgeanfragen ohne erforderliche Historie scheitern verständlich;
-  keine still wiederholten Einzelbilder als vorgetäuschte Bewegungshistorie.
-- Für den GPU-Vergleich muss die sequenzielle Seite den Postprocessor nach jeder
-  Aktion aktualisieren. Ein erneutes Einspeisen desselben expliziten Ankers pro
-  Einzelschritt wäre kein äquivalenter Test, weil es die Integration zurücksetzt.
+  cameras scene/wrist. The older local e258 revision also expects eight steps.
+- Therefore the single observation with one previous command sketched in the MD is
+  not sufficient for this specific checkpoint. Backward-compatible
+  extension with an optional complete `history`: the client sends eight
+  image/state/previous-command sets, collected during control.
+  Only at episode start may the first set be repeated as in the upstream bootstrap.
+  Follow-up requests without the required history fail with a clear message;
+  no silently repeated single images as a faked motion history.
+- For the GPU comparison, the sequential side must update the postprocessor after each
+  action. Feeding the same explicit anchor again for each single step
+  would not be an equivalent test, because it resets the integration.
 
-Die weiterhin fehlende vollständige Kalibrierung samt Referenzpose, Richtungen
-und Greiferbereich blockiert später echte Modellbewegungen, nicht die Erstellung
-und Offline-Prüfung der API. Der GPU-Rauch-/Äquivalenztest bleibt menschliche
-Abnahme; die lokale Entwicklungsmaschine lädt keine F3A-Gewichte.
+The still missing complete calibration, including reference pose, directions
+and gripper range, blocks real model movements later, not the creation
+and offline testing of the API. The GPU smoke/equivalence test remains a human
+acceptance test; the local development machine does not load any F3A weights.
 
-## 20. Cloud-Inferenz liegt jetzt in `cloud/` (13.11.2026)
+## 20. Cloud inference now lives in `cloud/` (2026-11-13)
 
-Auf Wunsch des Nutzers ersetzt eine schlanke Fassung im Plugin-Repo das separate
-`../inference`-Projekt: `cloud/deploy.py` (Laptop), `cloud/setup_remote.sh` und
-`cloud/server.py` (Instanz). Das weicht vom Ablageort `scripts/cloud/` aus
-`../CLOUD_BRIDGE.md` ab; `../inference` bleibt unverändert liegen und kann gelöscht werden.
+At the user's request, a lean version in the plugin repo replaces the separate
+`../inference` project: `cloud/deploy.py` (laptop), `cloud/setup_remote.sh` and
+`cloud/server.py` (instance). This deviates from the location `scripts/cloud/` in
+`../CLOUD_BRIDGE.md`; `../inference` stays in place unchanged and can be deleted.
 
-- `deploy.py up` mietet automatisch die günstigste RTX 5090 (Preisgrenze `--max-price`,
-  Standard 1 $/h), richtet sie ein und hält den SSH-Tunnel offen. Das eigene Gerät wird
-  am Label `nexarm-f3a` erkannt; es gibt keine lokale Zustandsdatei mehr.
-- `setup_remote.sh` folgt der BFL-Anleitung „SO-101 with LeRobot“ (Torch 2.11 cu128,
-  `.[training,flux3,peft,diffusion]`, NATTEN, `hf download` beider Pakete an den dort
-  genannten Revisionen), aber am Projekt-Pin statt auf `main`.
-- `server.py` lädt Policy und gespeicherte Prozessoren wie in `docs/source/flux3.mdx`,
-  setzt sie je Anfrage zurück und ruft `predict_action_chunk` auf. Anfrage: `task` und
-  1 bis 8 `frames`; fehlende Historie wird durch Wiederholen des ältesten Frames ergänzt.
-- Bewusst gestrichen gegenüber `../inference`: Jobjournal und Prozesssperre,
-  Abgleich unklarer Mietantworten, reproduzierbares Quellarchiv, GPU-Lockfile,
-  Chunk-gegen-sequenziell-Vergleich, Mietpläne, Revisionsprüfung in `/health`,
-  strenge Wertebereichsprüfung der Anfrage, automatisches Stoppen bei Fehlern.
-  Nach einem Fehler läuft die Instanz weiter; das Skript sagt das und nennt `down`.
-- Geprüft ohne GPU und ohne Cloud: Angebotswahl, SSH-Endpunkt, Bilddekodierung,
-  Historie und Mock-Server (`tests/test_cloud.py`). **Nicht geprüft:** echte Miete,
-  Installation auf der Instanz und der Lauf mit dem echten Modell. Der Client am Arm
-  (`client.py` aus `CLOUD_BRIDGE.md`) existiert noch nicht.
+- `deploy.py up` automatically rents the cheapest RTX 5090 (price limit `--max-price`,
+  default 1 $/h), sets it up and keeps the SSH tunnel open. Our own machine is
+  recognized by the label `nexarm-f3a`; there is no local state file anymore.
+- `setup_remote.sh` follows the BFL guide "SO-101 with LeRobot" (Torch 2.11 cu128,
+  `.[training,flux3,peft,diffusion]`, NATTEN, `hf download` of both packages at the
+  revisions named there), but at the project pin instead of `main`.
+- `server.py` loads the policy and saved processors as in `docs/source/flux3.mdx`,
+  resets them per request and calls `predict_action_chunk`. Request: `task` and
+  1 to 8 `frames`; missing history is filled in by repeating the oldest frame.
+- Deliberately dropped compared to `../inference`: job journal and process lock,
+  reconciliation of unclear rental responses, reproducible source archive, GPU lockfile,
+  chunk-versus-sequential comparison, rental plans, revision check in `/health`,
+  strict value range check of the request, automatic stop on errors.
+  After an error the instance keeps running; the script says so and names `down`.
+- Checked without GPU and without cloud: offer selection, SSH endpoint, image decoding,
+  history and mock server (`tests/test_cloud.py`). **Not checked:** real rental,
+  installation on the instance and the run with the real model. The client at the arm
+  (`client.py` from `CLOUD_BRIDGE.md`) does not exist yet.
 
-## 21. Versehentliche Zusammenführung zurückgenommen (13.11.2026)
+## 21. Accidental merge reverted (2026-11-13)
 
-Ein zweiter Agent hatte zwischenzeitlich das komplette `../inference`-Paket nach
-`cloud/` kopiert und die schlanken Einstiege zu Weiterleitungen gemacht. Das war
-nicht beabsichtigt. Auf Anweisung des Nutzers gilt wieder Abschnitt 20: `cloud/`
-enthält nur `deploy.py`, `setup_remote.sh`, `server.py`, README und `.env.example`.
-Die große Fassung liegt weiterhin committet in `../inference`.
+A second agent had meanwhile copied the complete `../inference` package into
+`cloud/` and turned the lean entry points into forwarders. That was
+not intended. On the user's instruction, section 20 applies again: `cloud/`
+contains only `deploy.py`, `setup_remote.sh`, `server.py`, README and `.env.example`.
+The large version remains committed in `../inference`.
 
-## 22. Cloud-Client `cloud/client.py` (14.11.2026)
+## 22. Cloud client `cloud/client.py` (2026-11-14)
 
-Plan und Umsetzung des Laptop-Clients nach `../CLOUD_BRIDGE.md`, angepasst an die
-acht Beobachtungsschritte des Checkpoints.
+Plan and implementation of the laptop client according to `../CLOUD_BRIDGE.md`, adapted to the
+eight observation steps of the checkpoint.
 
-- Schleife: beobachten, Plan holen, ersten Befehl prüfen, 32 Befehle mit 30 Hz senden
-  und dabei jeden Takt in einen Ringpuffer mit acht Plätzen legen. Der nächste Plan
-  bekommt diese acht Takte. Am Pin sind die Beobachtungsindizes
-  `range(1 - n_obs_steps, 1)`, also aufeinanderfolgende 30-Hz-Takte;
-  `history_snapshots=2` betrifft nur die interne Videokodierung.
-- `last_command` eines Takts ist der vom Plugin zurückgegebene, tatsächlich gesendete
-  Befehl. Im Dry-run bleibt er leer: Es wurde nichts gesendet, also behauptet der
-  Client auch keine Befehlshistorie. Das weicht vom ersten Planentwurf ab.
-- Sicherheit: Dry-run als Standard, Sprungprüfung (15° / Greifer 30), Server-Timeout 5 s,
-  Laufzeitgrenze, Strg+C über das normale `disconnect()`. Keine zweite Begrenzung
-  neben dem Plugin. Vor dem Verbinden wird die Follower-Kalibrierung geprüft, damit
-  kein Kalibrierdialog startet.
-- `--fake-robot` ersetzt Arm und Kameras durch feste Werte und prüft so Server und
-  Tunnel ohne Hardware.
-- Kameraname: `teleoperate.yaml`, `record.yaml` und `inference.yaml` verwenden jetzt
-  `scene` statt `front` (Entscheidung aus 11.7); die `rename_map` im Inferenzbeispiel
-  entfällt. Das weicht vom Default `front` in `../AGENTS.md` ab.
-- Nicht umgesetzt: Aufzeichnung als LeRobot-Dataset (`--record`).
-- Geprüft: Tests mit Fake-Follower (Dry-run, Historie, Sprungprüfung, Timeout, Strg+C,
-  30-Hz-Takt, Laden der Beispiel-YAML) und ein Lauf über echtes HTTP gegen den lokalen
-  Mock-Server. **Nicht geprüft:** echter Arm, echte Kameras, echtes Modell.
+- Loop: observe, fetch plan, check first command, send 32 commands at 30 Hz
+  and put each tick into a ring buffer with eight slots. The next plan
+  gets these eight ticks. At the pin, the observation indices are
+  `range(1 - n_obs_steps, 1)`, i.e. consecutive 30 Hz ticks;
+  `history_snapshots=2` only concerns the internal video encoding.
+- `last_command` of a tick is the command returned by the plugin and actually sent.
+  In dry-run it stays empty: nothing was sent, so the
+  client does not claim a command history either. This deviates from the first draft plan.
+- Safety: dry-run as default, jump check (15° / gripper 30), server timeout 5 s,
+  runtime limit, Ctrl+C via the normal `disconnect()`. No second limit
+  alongside the plugin. Before connecting, the follower calibration is checked so that
+  no calibration dialog starts.
+- `--fake-robot` replaces arm and cameras with fixed values and thus tests server and
+  tunnel without hardware.
+- Camera name: `teleoperate.yaml`, `record.yaml` and `inference.yaml` now use
+  `scene` instead of `front` (decision from 11.7); the `rename_map` in the inference example
+  is dropped. This deviates from the default `front` in `../AGENTS.md`.
+- Not implemented: recording as a LeRobot dataset (`--record`).
+- Checked: tests with fake follower (dry-run, history, jump check, timeout, Ctrl+C,
+  30 Hz tick, loading the example YAML) and a run over real HTTP against the local
+  mock server. **Not checked:** real arm, real cameras, real model.
 
-## 23. Follower-Positionsfehler beim Teleop-Start (26.11.2026)
+## 23. Follower position errors at teleop start (2026-11-26)
 
-Nach Wiederherstellung beider Kalibrierdateien vom Datensatz vom 14.11. öffnet
-LeRobot den Leader-Port COM23 und den Follower-Port COM22. Beide Kameras öffnen;
-Kamera 2 verwendet YUY2. Die erste Follower-Positionsabfrage in `get_observation()`
-scheitert, nachdem der Treiber drei CMD-96-Antworten mit Rohwerten außerhalb
-0..4095 verworfen hat. Alle drei Payloads enden in `20 02 00 20`, wie das bereits
-in Abschnitt 18 erfasste ungültige Paket. Der Abbruch erfolgt vor der ersten
-Positionsabfrage am Leader und vor dem ersten CMD-97-Ziel.
+After restoring both calibration files from the dataset of 2026-11-14,
+LeRobot opens the leader port COM23 and the follower port COM22. Both cameras open;
+camera 2 uses YUY2. The first follower position query in `get_observation()`
+fails after the driver discarded three CMD 96 replies with raw values outside
+0..4095. All three payloads end in `20 02 00 20`, like the invalid packet already
+captured in section 18. The abort happens before the first
+position query at the leader and before the first CMD 97 target.
 
-Offen bleibt, warum COM22 drei solche Antworten hintereinander lieferte. Die
-Meldung zum Kameraformat und dieser Log reichen für eine Ursachenbestimmung
-nicht aus. Nächster menschlicher Vergleich: abgestützten Follower vollständig
-neu starten, COM-Zuordnung bestätigen und danach `uv run --locked python
-scripts/diagnose_nexarm.py --port=COM22 --reads=10` ausführen. Der Vergleich
-erfasst vollständige RX-Frames sowie die Zahl gültiger und verworfener Antworten
-ohne Kameras und ohne Positionsziele. Die Protokollparameter bleiben bis zu
-diesem Befund unverändert.
+It remains open why COM22 delivered three such replies in a row. The
+camera format message and this log are not sufficient to determine the cause.
+Next human comparison: fully restart the supported follower,
+confirm the COM assignment and then run `uv run --locked python
+scripts/diagnose_nexarm.py --port=COM22 --reads=10`. The comparison
+captures complete RX frames as well as the number of valid and discarded replies,
+without cameras and without position targets. The protocol parameters stay unchanged until
+this finding.
 
-### Einzeltest auf COM22
+### Single test on COM22
 
-Der isolierte Lauf mit `--reads=10` reproduziert den Ausfall ohne Kameras und
-ohne Leader: **0/10 Lesevorgänge erfolgreich, 30/30 Antworten verworfen**.
-Er enthält zwei vollständige 18-Byte-CMD-96-Frames. Ihre vollständigen
-Prüfsummen wurden aus den empfangenen Bytes nachgerechnet und stimmen:
+The isolated run with `--reads=10` reproduces the failure without cameras and
+without the leader: **0/10 reads successful, 30/30 replies discarded**.
+It contains two complete 18-byte CMD 96 frames. Their full
+checksums were recomputed from the received bytes and match:
 
-| Anzahl | Rohpositionen (Little Endian, `int16`) | Prüfsumme |
+| Count | Raw positions (little endian, `int16`) | Checksum |
 | ---: | --- | --- |
 | 29 | `[-1, 8192, 0, 16385, 544, 8192]` | `f1` |
 | 1 | `[-1, 8192, 0, 2048, 544, 8192]` | `2a` |
 
-Damit liefert der USB-Anschluss reproduzierbar formal gültige Antworten mit
-ungültigem Positionsinhalt. Der Ursprung vor der USB-Ausgabe bleibt offen.
-Der nächste Vergleich ist `Read Pos` im Hiwonder-PC-Tool im normalen
-Firmwaremodus am selben Follower. Servo-IDs 1–6 und die Ausgabe von
-`Read Firmware Version` festhalten. Plausible Positionen im PC-Tool grenzen
-die Suche auf den LeRobot-Bridge-Pfad oder dessen Initialisierung ein. Fehlen
-Positionen auch im PC-Tool, zuerst die Versorgung und Servobus-Kommunikation
-am Follower prüfen. Referenz: [Hiwonder PC Software Control](https://wiki.hiwonder.com/projects/NexArm/en/imitation-learning-version/docs/1_Getting_Started_NexArm.html#_1-4-pc-software-control).
+The USB port thus reproducibly delivers formally valid replies with
+invalid position content. The origin before the USB output remains open.
+The next comparison is `Read Pos` in the Hiwonder PC tool in normal
+firmware mode on the same follower. Record servo IDs 1–6 and the output of
+`Read Firmware Version`. Plausible positions in the PC tool narrow
+the search down to the LeRobot bridge path or its initialization. If
+positions are also missing in the PC tool, first check the power supply and servo bus communication
+at the follower. Reference: [Hiwonder PC Software Control](https://wiki.hiwonder.com/projects/NexArm/en/imitation-learning-version/docs/1_Getting_Started_NexArm.html#_1-4-pc-software-control).

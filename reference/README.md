@@ -1,11 +1,11 @@
-# F3A-SO-101-Vertragsprüfung
+# F3A SO-101 contract check
 
-`contract_report.json` enthält Revision, SHA-256, Dateigrößen und gelesene Quantile.
-Es wurde ausschließlich der kleine Vertrag des Checkpoints heruntergeladen,
-kein `model.safetensors`, kein Encoder und keine anderen Modellgewichte.
-Die heruntergeladenen Originale unter `flux3-so101/` sind lokal und gitignored.
+`contract_report.json` contains the revision, SHA-256, file sizes and the quantiles that were read.
+Only the small contract of the checkpoint was downloaded,
+no `model.safetensors`, no encoder and no other model weights.
+The downloaded originals under `flux3-so101/` are local and gitignored.
 
-Reproduktion mit einem freigeschalteten, per `hf auth login` angemeldeten Account:
+Reproduction with an approved account logged in via `hf auth login`:
 
 ```powershell
 $files = @(
@@ -21,12 +21,12 @@ hf download black-forest-labs/flux-3-action-so101 @files --revision e2584b2698e3
 uv run python -B scripts/inspect_checkpoint_contract.py reference/flux3-so101 --report reference/contract_report.json
 ```
 
-Das Skript liest nur lokale JSONs und kleine Normalizer-Dateien. Es prüft die
-gleiche Revision aller Downloads und exakte Übereinstimmung der Quantile zwischen
-JSON und allen drei Safetensors. Es initialisiert keine Policy und keine Hardware.
+The script reads only local JSONs and small normalizer files. It checks that all
+downloads have the same revision and that the quantiles match exactly between the
+JSON and all three safetensors. It does not initialize any policy or hardware.
 
-Die numerischen Quantile allein entscheiden die Einheit hier nicht: Alle
-Zustandsquantile liegen innerhalb ±100. Die explizite Angabe `use_degrees=True`
-in der [Modellkarte](https://huggingface.co/black-forest-labs/flux-3-action-so101#calibration-and-normalization)
-legt Grad fest. Aktionsquantile beschreiben Deltas der ersten fünf Kanäle und
-einen absoluten Greifer, keine absoluten Gelenkendpunkte.
+The numeric quantiles alone do not decide the unit here: all
+state quantiles lie within ±100. The explicit statement `use_degrees=True`
+in the [model card](https://huggingface.co/black-forest-labs/flux-3-action-so101#calibration-and-normalization)
+sets degrees. Action quantiles describe deltas of the first five channels and
+an absolute gripper, not absolute joint endpoints.

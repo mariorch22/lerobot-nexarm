@@ -1,106 +1,106 @@
-# LoRA-Training von FLUX 3 Action auf NexArm-Daten: Vorbereitung
+# LoRA training of FLUX 3 Action on NexArm data: preparation
 
-Stand: 14.11.2026. Grundlage sind BFLs Anleitung „SO-101 with LeRobot", die LeRobot-Doku
-`flux3.mdx` am gepinnten Commit und der Code in `lerobot/policies/flux3`. Trainiert wurde
-noch nichts.
+Status: 2026-11-14. Based on BFL's guide "SO-101 with LeRobot", the LeRobot docs
+`flux3.mdx` at the pinned commit and the code in `lerobot/policies/flux3`. Nothing has been
+trained yet.
 
-## Ergebnis
+## Result
 
-Ein Training mit den vorhandenen 29 Episoden ist technisch direkt möglich. Die Daten
-erfüllen das geforderte Format, und mit der festen Statistik des Checkpoints wird kein
-einziger Wert abgeschnitten. Zwei Dinge sprechen gegen ein gutes Ergebnis: Die Datenmenge
-ist klein (9,3 Minuten; BFL nennt etwa 200 Demonstrationen für sein Beispiel), und zwei
-Gelenke liegen weit außerhalb des Bereichs, den der Checkpoint kennt.
+Training with the existing 29 episodes is technically possible right away. The data
+meets the required format, and with the fixed statistics of the checkpoint not a
+single value is clipped. Two things speak against a good result: the amount of data
+is small (9.3 minutes; BFL mentions about 200 demonstrations for its example), and two
+joints lie far outside the range the checkpoint knows.
 
-## Was die Anleitung verlangt und was wir haben
+## What the guide requires and what we have
 
-| Anforderung | Unsere Aufnahmen |
+| Requirement | Our recordings |
 | --- | --- |
-| LeRobot-Dataset v3, 30 Hz | erfüllt |
-| Sechs absolute Befehle, sechs gemessene Werte, Gelenkreihenfolge wie SO-101 | erfüllt |
-| Armgelenke in Grad, Greifer in Prozentpunkten | erfüllt |
-| Aufgabentext pro Episode | erfüllt („put the small box on top of the big box") |
-| Kameras `observation.images.scene` und `observation.images.wrist` | erfüllt, keine `rename_map` nötig |
-| Durchgehend dieselbe Kalibrierung, auch später bei der Inferenz | erfüllt für die Aufnahmen; die Datei liegt bei den Aufnahmen, nicht im Repo |
-| Ein Dataset | erfüllt mit dem bereinigten Satz, siehe unten |
+| LeRobot dataset v3, 30 Hz | met |
+| Six absolute commands, six measured values, joint order as on SO-101 | met |
+| Arm joints in degrees, gripper in percentage points | met |
+| Task text per episode | met ("put the small box on top of the big box") |
+| Cameras `observation.images.scene` and `observation.images.wrist` | met, no `rename_map` needed |
+| The same calibration throughout, also later during inference | met for the recordings; the file lives with the recordings, not in the repo |
+| One dataset | met with the cleaned set, see below |
 
-## Die Statistik des Checkpoints bleibt fest
+## The checkpoint statistics stay fixed
 
-Die Anleitung ist eindeutig: Die Normalisierung gehört zum Checkpoint und wird beim
-LoRA-Training nicht ersetzt. Andere Statistiken würden eine eigens vorbereitete Basis
-brauchen. Der Code rechnet jeden Wert so um und schneidet bei ±6 ab:
+The guide is clear: the normalization belongs to the checkpoint and is not replaced during
+LoRA training. Other statistics would need a specially prepared base. The code
+converts every value like this and clips at ±6:
 
-    normalisiert = 2 × (Wert − q01) / (q99 − q01) − 1
+    normalized = 2 × (value − q01) / (q99 − q01) − 1
 
-BFLs eigene Daten liegen damit etwa zwischen −1 und 1. Unsere 29 Episoden ergeben:
+BFL's own data thus lies roughly between −1 and 1. Our 29 episodes give:
 
-| Größe | 1. Perzentil | Median | 99. Perzentil |
+| Quantity | 1st percentile | Median | 99th percentile |
 | --- | --- | --- | --- |
-| Zustand `shoulder_pan` | −0,04 | 0,21 | 0,47 |
-| Zustand `shoulder_lift` | −3,67 | −3,14 | −2,31 |
-| Zustand `elbow_flex` | −2,85 | −2,26 | −1,09 |
-| Zustand `wrist_flex` | −0,82 | 0,00 | 1,21 |
-| Zustand `wrist_roll` | 0,13 | 0,33 | 0,51 |
-| Zustand Greifer | −1,01 | −0,99 | 2,63 |
-| Befehlsschritte der fünf Armgelenke | −0,92 | um 0 | 0,52 |
-| Befehl Greifer (absolut) | −1,00 | −0,99 | 2,69 |
+| State `shoulder_pan` | −0.04 | 0.21 | 0.47 |
+| State `shoulder_lift` | −3.67 | −3.14 | −2.31 |
+| State `elbow_flex` | −2.85 | −2.26 | −1.09 |
+| State `wrist_flex` | −0.82 | 0.00 | 1.21 |
+| State `wrist_roll` | 0.13 | 0.33 | 0.51 |
+| State gripper | −1.01 | −0.99 | 2.63 |
+| Command steps of the five arm joints | −0.92 | around 0 | 0.52 |
+| Command gripper (absolute) | −1.00 | −0.99 | 2.69 |
 
-- Abgeschnitten wird nichts; alle Werte bleiben unter 6.
-- Die Befehlsschritte pro Takt passen gut. Das Modell sagt Schritte vorher, keine absoluten
-  Winkel; das ist der Teil, der zählt.
-- `shoulder_lift` und `elbow_flex` liegen als Zustand komplett außerhalb, der geschlossene
-  Greifer ebenfalls. Das Modell bekommt diese Eingaben in einem Bereich, den es nie gesehen
-  hat. Laut Anleitung werden die Köpfe für Zustand und Aktion beim LoRA voll trainiert und
-  können das lernen; ob 29 Episoden dafür reichen, ist offen.
+- Nothing is clipped; all values stay below 6.
+- The command steps per time step fit well. The model predicts steps, not absolute
+  angles; that is the part that counts.
+- `shoulder_lift` and `elbow_flex` lie completely outside as state, and so does the closed
+  gripper. The model receives these inputs in a range it has never
+  seen. According to the guide, the heads for state and action are fully trained during LoRA and
+  can learn this; whether 29 episodes are enough for that is open.
 
-## Offene Entscheidungen
+## Open decisions
 
-1. **Versatz für `shoulder_lift` und `elbow_flex`?** Addiert man 156° und 133°, liegen
-   beide mitten im Bereich des Checkpoints. Die Befehlsschritte ändern sich dadurch nicht.
-   Dagegen spricht: Wir wissen nicht, welche Pose bei BFLs Arm welchem Winkel entspricht.
-   Ein Versatz macht die Zahlen vertraut, aber womöglich mit falscher Bedeutung, und er
-   wäre eine zusätzliche Umrechnung, die bei Training und Inferenz gleich sein muss.
-   Empfehlung: zuerst ohne Versatz trainieren, den Versatz nur als zweiten Versuch.
-2. **Greiferrichtung.** In unseren Daten ist 0 offen und 100 geschlossen. Der Checkpoint
-   hat 0,5 bis 54 gesehen; welche Richtung er meint, steht nirgends. Beim SO-101 in LeRobot
-   ist üblicherweise 100 offen. Für das Training ist das unkritisch, solange Aufnahmen und
-   Inferenz dieselbe Kalibrierung benutzen.
-3. **Mehr Daten.** Mehr Episoden derselben Aufgabe mit unveränderter Kalibrierung und
-   Kameraposition sind der sicherste Hebel.
+1. **Offset for `shoulder_lift` and `elbow_flex`?** Adding 156° and 133° puts
+   both in the middle of the checkpoint's range. The command steps do not change as a result.
+   Against it: we do not know which pose corresponds to which angle on BFL's arm.
+   An offset makes the numbers familiar, but possibly with the wrong meaning, and it
+   would be an additional conversion that must be identical in training and inference.
+   Recommendation: train without an offset first, use the offset only as a second attempt.
+2. **Gripper direction.** In our data 0 is open and 100 is closed. The checkpoint
+   has seen 0.5 to 54; which direction it means is not stated anywhere. On the SO-101 in LeRobot,
+   100 is usually open. For training this is not critical, as long as recordings and
+   inference use the same calibration.
+3. **More data.** More episodes of the same task with unchanged calibration and
+   camera position are the safest lever.
 
-## Das Trainings-Dataset
+## The training dataset
 
-`outputs/datasets/nexarm_f3a_stack_boxes_v1` (nicht eingecheckt, 265 MB): 18 Episoden,
-9 790 Frames, 5,4 Minuten. Gebaut mit `lerobot-edit-dataset` aus dem 20er-Satz vom
-13.11.2026 (`nexarm_f3a_stack_boxes_20261113_170045`), ohne zwei Episoden:
+`outputs/datasets/nexarm_f3a_stack_boxes_v1` (not committed, 265 MB): 18 episodes,
+9,790 frames, 5.4 minutes. Built with `lerobot-edit-dataset` from the 20-episode set from
+2026-11-13 (`nexarm_f3a_stack_boxes_20261113_170045`), without two episodes:
 
-- Episode 0: 40 s bis zum Zeitlimit, Follower springt am Anfang 34° auf die Leader-Stellung.
-- Episode 16: Lesefehler, alle Gelenke springen in drei Frames.
+- Episode 0: 40 s up to the time limit, the follower jumps 34° to the leader position at the start.
+- Episode 16: read error, all joints jump within three frames.
 
-In allen 18 Episoden liegt die kleine Box am Ende auf der großen (Stichprobe am ersten und
-letzten Bild der Szenenkamera). Geprüft gegen das Original: Zustände und Befehle sind
-identisch, die Videobilder stimmen an Anfang, Mitte und Ende von fünf Episoden überein.
+In all 18 episodes the small box lies on the big one at the end (spot check on the first and
+last image of the scene camera). Checked against the original: states and commands are
+identical, the video frames match at the start, middle and end of five episodes.
 
-Daneben liegt `nexarm_f3a_stack_boxes_v1.calibration` mit `follower.json`, `leader.json`
-und der `record.yaml` der Aufnahme. Diese Kalibrierung gehört ab jetzt zum Modell.
+Next to it lies `nexarm_f3a_stack_boxes_v1.calibration` with `follower.json`, `leader.json`
+and the `record.yaml` of the recording. From now on this calibration belongs to the model.
 
-Nicht verwendet: die neun Episoden der drei kleinen Sätze (andere Kameraposition, anderes
-Objekt, Person oder Hand im Bild, alle am 20-s-Limit beendet).
+Not used: the nine episodes of the three small sets (different camera position, different
+object, person or hand in the image, all ended at the 20 s limit).
 
-Bekannte Schwächen der Daten:
+Known weaknesses of the data:
 
-- 24 bis 35 % der Bilder der Szenenkamera und 21 bis 26 % der Handkamera sind
-  Wiederholungen; die Kameras liefern effektiv 20 bis 23 Bilder pro Sekunde.
-- Die Zeitstempel sind nominal. Ob die Aufnahmeschleife wirklich 30 Hz hielt, ist aus den
-  Dateien nicht abzulesen.
-- Die Episoden 15 bis 17 (alt 17 bis 19) enden, während der Greifer noch an der Box ist.
-- Die Voreinstellung hält die letzten 20 % der Episoden zur Auswertung zurück. Es bleiben
-  etwa 14 zum Training.
+- 24 to 35% of the scene camera images and 21 to 26% of the wrist camera images are
+  repeats; the cameras effectively deliver 20 to 23 images per second.
+- The timestamps are nominal. Whether the recording loop really held 30 Hz cannot be read
+  from the files.
+- Episodes 15 to 17 (formerly 17 to 19) end while the gripper is still at the box.
+- The default setting holds back the last 20% of the episodes for evaluation. That leaves
+  about 14 for training.
 ## Training
 
-Auf der gemieteten Instanz liegen LeRobot, Modell und Encoder schon so, wie die Anleitung
-es verlangt (`/workspace/lerobot`, `models/flux-3-action-so101`, `models/flux-3-action-base`).
-Der Aufruf nach Anleitung, für ein lokales Dataset ergänzt um `--dataset.root`:
+On the rented instance, LeRobot, model and encoder are already in place the way the guide
+requires (`/workspace/lerobot`, `models/flux-3-action-so101`, `models/flux-3-action-base`).
+The call according to the guide, extended with `--dataset.root` for a local dataset:
 
 ```sh
 cd /workspace/lerobot && source .venv/bin/activate
@@ -113,31 +113,31 @@ python -m lerobot.scripts.lerobot_train \
   --output_dir=outputs/nexarm_lora
 ```
 
-Die Voreinstellung: eine GPU, Batch 2, Akkumulation 4, 10 000 Mikroschritte (2 500
-Optimiererschritte), Rang 32, BF16, Gradient Checkpointing, EMA 0,999. Gespeichert wird
-alle 500 Mikroschritte.
+The default setting: one GPU, batch 2, accumulation 4, 10,000 micro-steps (2,500
+optimizer steps), rank 32, BF16, gradient checkpointing, EMA 0.999. A checkpoint is saved
+every 500 micro-steps.
 
-Nicht bekannt:
+Not known:
 
-- ob das Training in die 32 GB einer RTX 5090 passt; die Anleitung sagt nur, man solle den
-  Speicherbedarf auf der eigenen Hardware prüfen,
-- wie lange 10 000 Mikroschritte dauern und was sie kosten,
-- ob `--dataset.root` mit dem zusammengeführten Dataset so funktioniert.
+- whether the training fits into the 32 GB of an RTX 5090; the guide only says to check
+  the memory requirements on your own hardware,
+- how long 10,000 micro-steps take and what they cost,
+- whether `--dataset.root` works like this with the merged dataset.
 
-Ein kurzer Probelauf mit `--steps=40` klärt die ersten beiden Punkte billig.
+A short trial run with `--steps=40` cheaply clarifies the first two points.
 
-## Danach: Inferenz
+## Afterwards: inference
 
-`lerobot-rollout` aus der Anleitung braucht Modell und Arm am selben Rechner und passt
-nicht zu unserem Aufbau. Unser `cloud/server.py` hat dafür `--adapter`: Er lädt den
-Basis-Checkpoint und darauf den trainierten Adapter. Der Client bleibt unverändert.
+`lerobot-rollout` from the guide needs model and arm on the same computer and does not fit
+our setup. Our `cloud/server.py` has `--adapter` for this: it loads the
+base checkpoint and the trained adapter on top of it. The client stays unchanged.
 
-Reihenfolge für den ersten Test:
+Order for the first test:
 
-1. Client mit `--sim` gegen das trainierte Modell. Die Simulation benutzt dieselben
-   Einheiten wie die Aufnahmen.
-2. Client mit echtem Arm im Dry-run.
+1. Client with `--sim` against the trained model. The simulation uses the same
+   units as the recordings.
+2. Client with the real arm in dry-run.
 3. `--execute`.
 
-Die Anleitung empfiehlt, den normalen und den EMA-Adapter mit denselben Starts zu
-vergleichen; EMA ist beim SO-101 nicht automatisch besser.
+The guide recommends comparing the normal and the EMA adapter with the same starts;
+EMA is not automatically better on the SO-101.
