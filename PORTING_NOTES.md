@@ -1916,3 +1916,43 @@ acht Beobachtungsschritte des Checkpoints.
 - Geprüft: Tests mit Fake-Follower (Dry-run, Historie, Sprungprüfung, Timeout, Strg+C,
   30-Hz-Takt, Laden der Beispiel-YAML) und ein Lauf über echtes HTTP gegen den lokalen
   Mock-Server. **Nicht geprüft:** echter Arm, echte Kameras, echtes Modell.
+
+## 23. Follower-Positionsfehler beim Teleop-Start (26.11.2026)
+
+Nach Wiederherstellung beider Kalibrierdateien vom Datensatz vom 14.11. öffnet
+LeRobot den Leader-Port COM23 und den Follower-Port COM22. Beide Kameras öffnen;
+Kamera 2 verwendet YUY2. Die erste Follower-Positionsabfrage in `get_observation()`
+scheitert, nachdem der Treiber drei CMD-96-Antworten mit Rohwerten außerhalb
+0..4095 verworfen hat. Alle drei Payloads enden in `20 02 00 20`, wie das bereits
+in Abschnitt 18 erfasste ungültige Paket. Der Abbruch erfolgt vor der ersten
+Positionsabfrage am Leader und vor dem ersten CMD-97-Ziel.
+
+Offen bleibt, warum COM22 drei solche Antworten hintereinander lieferte. Die
+Meldung zum Kameraformat und dieser Log reichen für eine Ursachenbestimmung
+nicht aus. Nächster menschlicher Vergleich: abgestützten Follower vollständig
+neu starten, COM-Zuordnung bestätigen und danach `uv run --locked python
+scripts/diagnose_nexarm.py --port=COM22 --reads=10` ausführen. Der Vergleich
+erfasst vollständige RX-Frames sowie die Zahl gültiger und verworfener Antworten
+ohne Kameras und ohne Positionsziele. Die Protokollparameter bleiben bis zu
+diesem Befund unverändert.
+
+### Einzeltest auf COM22
+
+Der isolierte Lauf mit `--reads=10` reproduziert den Ausfall ohne Kameras und
+ohne Leader: **0/10 Lesevorgänge erfolgreich, 30/30 Antworten verworfen**.
+Er enthält zwei vollständige 18-Byte-CMD-96-Frames. Ihre vollständigen
+Prüfsummen wurden aus den empfangenen Bytes nachgerechnet und stimmen:
+
+| Anzahl | Rohpositionen (Little Endian, `int16`) | Prüfsumme |
+| ---: | --- | --- |
+| 29 | `[-1, 8192, 0, 16385, 544, 8192]` | `f1` |
+| 1 | `[-1, 8192, 0, 2048, 544, 8192]` | `2a` |
+
+Damit liefert der USB-Anschluss reproduzierbar formal gültige Antworten mit
+ungültigem Positionsinhalt. Der Ursprung vor der USB-Ausgabe bleibt offen.
+Der nächste Vergleich ist `Read Pos` im Hiwonder-PC-Tool im normalen
+Firmwaremodus am selben Follower. Servo-IDs 1–6 und die Ausgabe von
+`Read Firmware Version` festhalten. Plausible Positionen im PC-Tool grenzen
+die Suche auf den LeRobot-Bridge-Pfad oder dessen Initialisierung ein. Fehlen
+Positionen auch im PC-Tool, zuerst die Versorgung und Servobus-Kommunikation
+am Follower prüfen. Referenz: [Hiwonder PC Software Control](https://wiki.hiwonder.com/projects/NexArm/en/imitation-learning-version/docs/1_Getting_Started_NexArm.html#_1-4-pc-software-control).
