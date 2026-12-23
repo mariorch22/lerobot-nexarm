@@ -1,9 +1,9 @@
 """Live scene camera alignment helper (50/50 blend vs training reference frame).
 
 Opens ONLY the scene camera configured in ``examples/nexarm/inference.yaml`` (no robot /
-serial connection), blends it 50/50 with the first scene frame of training episode 31 from
-``data/nexarm_chess_v2``, and overlays the board-centre offset ``(dx, dy, rotation, scale)``
-updated ~2x per second.
+serial connection), blends it 50/50 with the first scene frame of training episode 0 from
+``data/nexarm_queenskiss_v1_so101``, and overlays the board-centre offset
+``(dx, dy, rotation, scale)`` updated ~2x per second.
 
 Press ``q`` (or close the window) to quit.
 """
@@ -31,16 +31,17 @@ import lerobot_robot_nexarm  # noqa: F401 (registers nexarm_follower RobotConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPO_ROOT / "examples" / "nexarm" / "inference.yaml"
-DEFAULT_DATASET = REPO_ROOT.parent / "data" / "nexarm_chess_v2"
-DEFAULT_EPISODE = 31
+DEFAULT_DATASET = REPO_ROOT.parent / "data" / "nexarm_queenskiss_v1_so101"
+DEFAULT_EPISODE = 0
 DEFAULT_CAMERA = "scene"
 
-# Board ROI and reference centre in 640x480 scene coordinates (excludes moving upper arm).
-BOARD_ROI = (150, 480, 220, 630)  # y0, y1, x0, x1
-BOARD_CENTER = np.array([430.0, 330.0, 1.0], dtype=np.float64)
+# Board ROI and reference centre in 640x480 scene coordinates (excludes arm base and red box).
+BOARD_ROI = (205, 480, 95, 470)  # y0, y1, x0, x1
+BOARD_CENTER = np.array([285.0, 355.0, 1.0], dtype=np.float64)
 
 # Alignment tolerances ("green" thresholds).
 MAX_SHIFT_PX = 5.0
+MAX_ROT_DEG = 2.0
 MAX_SCALE_ERR = 0.02
 GUIDANCE_SHIFT_PX = 3.0
 GUIDANCE_ROT_DEG = 1.0
@@ -61,6 +62,7 @@ class OffsetEstimate:
         return (
             abs(self.dx) < MAX_SHIFT_PX
             and abs(self.dy) < MAX_SHIFT_PX
+            and abs(self.rot_deg_cw) < MAX_ROT_DEG
             and abs(self.scale - 1.0) < MAX_SCALE_ERR
         )
 
@@ -118,11 +120,18 @@ def load_scene_camera_config(config_path: Path, camera_name: str):
 class BoardOffsetEstimator:
     """Fast SIFT+RANSAC + half-res ECC Affine offset estimator (reference -> live)."""
 
-    def __init__(self, ref_rgb: np.ndarray):
+    def __init__(
+        self,
+        ref_rgb: np.ndarray,
+        board_roi: tuple[int, int, int, int] = BOARD_ROI,
+        board_center: np.ndarray = BOARD_CENTER,
+    ):
         self.h, self.w = ref_rgb.shape[:2]
         self.ref_gray = cv2.cvtColor(ref_rgb, cv2.COLOR_RGB2GRAY)
+        self.board_roi = board_roi
+        self.board_center = np.asarray(board_center, dtype=np.float64)
 
-        y0, y1, x0, x1 = BOARD_ROI
+        y0, y1, x0, x1 = self.board_roi
         self.mask = np.zeros((self.h, self.w), dtype=np.uint8)
         self.mask[y0:y1, x0:x1] = 255
 
@@ -178,8 +187,8 @@ class BoardOffsetEstimator:
                 m_ecc = warp_ecc.astype(np.float64)
                 m_ecc[:, 2] *= 2.0
                 # Guard against degenerate ECC drift away from SIFT.
-                d_ecc = (m_ecc @ BOARD_CENTER) - BOARD_CENTER[:2]
-                d_sim = (m_sim @ BOARD_CENTER) - BOARD_CENTER[:2]
+                d_ecc = (m_ecc @ self.board_center) - self.board_center[:2]
+                d_sim = (m_sim @ self.board_center) - self.board_center[:2]
                 if float(np.linalg.norm(d_ecc - d_sim)) < 20.0:
                     m_final = m_ecc
                     ecc_cc = float(cc)
@@ -187,7 +196,7 @@ class BoardOffsetEstimator:
         except cv2.error:
             pass
 
-        shift = (m_final @ BOARD_CENTER) - BOARD_CENTER[:2]
+        shift = (m_final @ self.board_center) - self.board_center[:2]
         sx = float(np.hypot(m_final[0, 0], m_final[1, 0]))
         sy = float(np.hypot(m_final[0, 1], m_final[1, 1]))
         scale = float(np.sqrt(max(sx * sy, 1e-9)))
@@ -209,7 +218,7 @@ def camera_guidance(est: OffsetEstimate | None) -> str:
     if est is None:
         return "No match on board (check occlusion / framing)"
     if est.aligned:
-        return "ALIGNED (|dx|,|dy| < 5 px, scale within 2%)"
+        return "ALIGNED (|dx|,|dy| < 5 px, |rot| < 2 deg, scale within 2%)"
 
     hints: list[str] = []
     # Image content shifted DOWN (+dy) -> tilt camera DOWN to move image content UP.
@@ -240,7 +249,12 @@ def camera_guidance(est: OffsetEstimate | None) -> str:
     return " | ".join(hints) if hints else "Fine-tune slightly"
 
 
-def draw_overlay(blend_bgr: np.ndarray, est: OffsetEstimate | None, episode_index: int) -> np.ndarray:
+def draw_overlay(
+    blend_bgr: np.ndarray,
+    est: OffsetEstimate | None,
+    episode_index: int,
+    board_center: np.ndarray = BOARD_CENTER,
+) -> np.ndarray:
     """Draw semi-transparent HUD with offset metrics and pan/tilt guidance."""
     out = blend_bgr.copy()
     h, w = out.shape[:2]
@@ -271,21 +285,53 @@ def draw_overlay(blend_bgr: np.ndarray, est: OffsetEstimate | None, episode_inde
     cv2.putText(out, footer, (8, h - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
 
     # Mark board centre reference crosshair
-    cx, cy = int(round(BOARD_CENTER[0])), int(round(BOARD_CENTER[1]))
+    cx, cy = int(round(board_center[0])), int(round(board_center[1]))
     cv2.drawMarker(out, (cx, cy), color, markerType=cv2.MARKER_CROSS, markerSize=14, thickness=1)
     return out
+
+
+def _parse_roi(spec: str | None) -> tuple[int, int, int, int]:
+    if spec is None:
+        return BOARD_ROI
+    parts = [int(p.strip()) for p in spec.split(",")]
+    if len(parts) != 4:
+        raise ValueError(f"--roi must be y0,y1,x0,x1, got {spec!r}")
+    y0, y1, x0, x1 = parts
+    if not (0 <= y0 < y1 and 0 <= x0 < x1):
+        raise ValueError(f"invalid --roi bounds: {spec!r}")
+    return (y0, y1, x0, x1)
+
+
+def _parse_center(spec: str | None) -> np.ndarray:
+    if spec is None:
+        return BOARD_CENTER
+    parts = [float(p.strip()) for p in spec.split(",")]
+    if len(parts) != 2:
+        raise ValueError(f"--center must be x,y, got {spec!r}")
+    return np.array([parts[0], parts[1], 1.0], dtype=np.float64)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="LeRobot YAML with robot.cameras")
     parser.add_argument(
-        "--dataset", type=Path, default=DEFAULT_DATASET, help="Path to nexarm_chess_v2 dataset"
+        "--dataset",
+        type=Path,
+        default=DEFAULT_DATASET,
+        help="Path to reference dataset (default: ../data/nexarm_queenskiss_v1_so101)",
     )
     parser.add_argument(
-        "--episode", type=int, default=DEFAULT_EPISODE, help="Training episode index (default: 31)"
+        "--episode", type=int, default=DEFAULT_EPISODE, help="Training episode index (default: 0)"
     )
     parser.add_argument("--camera", default=DEFAULT_CAMERA, help="Camera key in config (default: scene)")
+    parser.add_argument(
+        "--roi", default=None, help=f"Board ROI y0,y1,x0,x1 (default: {','.join(map(str, BOARD_ROI))})"
+    )
+    parser.add_argument(
+        "--center",
+        default=None,
+        help=f"Board center x,y (default: {int(BOARD_CENTER[0])},{int(BOARD_CENTER[1])})",
+    )
     parser.add_argument(
         "--interval", type=float, default=0.5, help="Seconds between offset updates (default: 0.5)"
     )
@@ -294,10 +340,12 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    board_roi = _parse_roi(args.roi)
+    board_center = _parse_center(args.center)
     print(f"Loading reference frame: episode {args.episode} ({args.camera}) from {args.dataset}", flush=True)
     ref_rgb = load_reference_frame(args.dataset, args.episode, args.camera)
     ref_bgr = cv2.cvtColor(ref_rgb, cv2.COLOR_RGB2BGR)
-    estimator = BoardOffsetEstimator(ref_rgb)
+    estimator = BoardOffsetEstimator(ref_rgb, board_roi=board_roi, board_center=board_center)
 
     cam_cfg = load_scene_camera_config(args.config, args.camera)
     print(f"Opening {args.camera} camera from {args.config}: {cam_cfg}", flush=True)
@@ -351,7 +399,7 @@ def main() -> None:
 
             live_bgr = cv2.cvtColor(live_rgb, cv2.COLOR_RGB2BGR)
             blend_bgr = cv2.addWeighted(live_bgr, 0.5, ref_bgr, 0.5, 0)
-            display_bgr = draw_overlay(blend_bgr, state["est"], args.episode)
+            display_bgr = draw_overlay(blend_bgr, state["est"], args.episode, board_center=board_center)
             display_rgb = cv2.cvtColor(display_bgr, cv2.COLOR_BGR2RGB)
             img = Image.fromarray(display_rgb).resize(display_size, Image.Resampling.BILINEAR)
             photo = ImageTk.PhotoImage(image=img)
