@@ -59,8 +59,8 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    import torch
     import server
+    import torch
 
     model = server.Flux3Model(
         adapter=args.adapter,

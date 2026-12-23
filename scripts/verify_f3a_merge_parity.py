@@ -104,8 +104,8 @@ def main() -> int:
     if args.warmup < 0:
         parser.error("--warmup must be >= 0")
 
-    import torch
     import server
+    import torch
 
     unmerged = server.Flux3Model(
         adapter=args.adapter,

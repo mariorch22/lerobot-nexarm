@@ -166,9 +166,7 @@ def test_serve_f3a_slurm_configuration_and_preflight():
     assert "#SBATCH --gres=gpu:1" in text
     assert "#SBATCH --mem=48G" in text
     # Must only mention shard:1 in a warning comment, never as an active #SBATCH directive.
-    assert not any(
-        line.startswith("#SBATCH") and "shard" in line for line in text.splitlines()
-    )
+    assert not any(line.startswith("#SBATCH") and "shard" in line for line in text.splitlines())
     assert "export HF_HUB_OFFLINE=1" in text
     for var in (
         "POLICY_DIR",
@@ -258,9 +256,9 @@ def test_train_f3a_slurm_configuration_and_guards():
     assert "AUG_BRIGHTNESS = 0.3" in text
     assert "--policy.augment=true" in text
     assert "--dataset.eval_split=0.0" in text
-    assert "BASE_UPDATES=\"${BASE_UPDATES:-16585}\"" in text
+    assert 'BASE_UPDATES="${BASE_UPDATES:-16585}"' in text
     assert "STEPS=$(( BASE_UPDATES * GRAD_ACCUM ))" in text
-    assert "SAVE_FREQ=\"${SAVE_FREQ:-1000}\"" in text
+    assert 'SAVE_FREQ="${SAVE_FREQ:-1000}"' in text
     assert "checkpoints/last/pretrained_model/train_config.json" in text
     assert "--resume=true" in text
     assert 'DATASET_REV}" == "latest"' in text

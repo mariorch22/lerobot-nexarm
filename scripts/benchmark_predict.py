@@ -1,8 +1,8 @@
 """Benchmark ``POST /predict`` latency, payload size, and keep-alive reuse.
 
-    python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3
-    python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3 --reduce-payload
-    python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3 --no-keep-alive
+python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3
+python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3 --reduce-payload
+python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3 --no-keep-alive
 """
 
 import argparse
@@ -159,10 +159,7 @@ def run_benchmark(
 def _fmt_row(label: str, stats: dict[str, float] | None) -> str:
     if stats is None:
         return f"{label:<10} n/a"
-    return (
-        f"{label:<10} median={stats['median']:.4f} s  "
-        f"p90={stats['p90']:.4f} s  max={stats['max']:.4f} s"
-    )
+    return f"{label:<10} median={stats['median']:.4f} s  p90={stats['p90']:.4f} s  max={stats['max']:.4f} s"
 
 
 def main(argv: list[str] | None = None) -> int:

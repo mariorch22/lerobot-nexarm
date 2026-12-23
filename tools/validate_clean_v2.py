@@ -56,7 +56,6 @@ def validate_metadata_and_parquet(src_dir: Path, dst_dir: Path) -> dict[str, Any
         running += length
 
     src_actions = np.asarray(src_dt["action"].to_pylist(), dtype=np.float64)
-    src_states = np.asarray(src_dt["observation.state"].to_pylist(), dtype=np.float64)
     dst_actions = np.asarray(dst_dt["action"].to_pylist(), dtype=np.float64)
     dst_states = np.asarray(dst_dt["observation.state"].to_pylist(), dtype=np.float64)
 
@@ -103,7 +102,12 @@ def validate_metadata_and_parquet(src_dir: Path, dst_dir: Path) -> dict[str, Any
 
 
 def validate_videos_and_dataloader(
-    src_dir: Path, dst_dir: Path, trims: list[dict[str, Any]], *, num_episodes_check: int = 5, num_batches: int = 3
+    src_dir: Path,
+    dst_dir: Path,
+    trims: list[dict[str, Any]],
+    *,
+    num_episodes_check: int = 5,
+    num_batches: int = 3,
 ) -> dict[str, Any]:
     """Load both datasets with ``LeRobotDataset``, verify frame parity, and run F3A dataloader."""
     import torch
@@ -149,9 +153,7 @@ def validate_videos_and_dataloader(
     batch_shapes: dict[str, list[int]] = {}
     for b_idx, batch in enumerate(loader):
         if b_idx == 0:
-            batch_shapes = {
-                k: list(v.shape) for k, v in batch.items() if isinstance(v, torch.Tensor)
-            }
+            batch_shapes = {k: list(v.shape) for k, v in batch.items() if isinstance(v, torch.Tensor)}
         if b_idx + 1 >= num_batches:
             break
 
@@ -246,7 +248,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     meta = validate_metadata_and_parquet(args.src_dir, args.dst_dir)
-    video = None if args.skip_videos else validate_videos_and_dataloader(args.src_dir, args.dst_dir, meta["episodes_trim"])
+    video = (
+        None
+        if args.skip_videos
+        else validate_videos_and_dataloader(args.src_dir, args.dst_dir, meta["episodes_trim"])
+    )
     report = render_report(meta, video)
     if args.report_out is not None:
         args.report_out.parent.mkdir(parents=True, exist_ok=True)

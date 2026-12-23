@@ -567,7 +567,10 @@ def main():
     if args.mock or args.mock_sweep:
         steps = args.n_action_steps if args.n_action_steps is not None else 32
         cls = SweepModel if args.mock_sweep else MockModel
-        load_model = lambda: cls(steps)
+
+        def load_model():
+            return cls(steps)
+
     elif args.pi05 is not None:
 
         def load_model():

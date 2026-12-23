@@ -26,7 +26,6 @@ examples/nexarm/inference_f3a_live.yaml when no robot mode is given, and require
 import argparse
 import base64
 import collections
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import io
@@ -39,6 +38,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -153,8 +153,7 @@ def blend_commands(tail: list[list[float]], commands: list[list[float]]) -> list
     for i in range(k):
         alpha = (i + 1) / (k + 1)
         blended[i] = [
-            (1.0 - alpha) * old + alpha * new
-            for old, new in zip(tail[i], commands[i], strict=True)
+            (1.0 - alpha) * old + alpha * new for old, new in zip(tail[i], commands[i], strict=True)
         ]
     return blended
 
@@ -231,11 +230,7 @@ def resolve_image_indices(health: dict | None, history: int) -> list[int] | None
     if not isinstance(health, dict) or history < 1:
         return None
     raw = health.get("image_indices")
-    if (
-        isinstance(raw, list)
-        and raw
-        and all(type(idx) is int and 0 <= idx < history for idx in raw)
-    ):
+    if isinstance(raw, list) and raw and all(type(idx) is int and 0 <= idx < history for idx in raw):
         return sorted(set(raw))
     snapshots = health.get("history_snapshots")
     if type(snapshots) is int and snapshots >= 1:
@@ -413,7 +408,9 @@ class Client:
         validated_indices: list[int] | None = None
         if image_indices is not None:
             if not image_indices or not all(type(idx) is int and 0 <= idx < history for idx in image_indices):
-                raise ValueError(f"image_indices must be non-empty ints in 0..{history - 1}, got {image_indices}")
+                raise ValueError(
+                    f"image_indices must be non-empty ints in 0..{history - 1}, got {image_indices}"
+                )
             validated_indices = sorted(set(image_indices))
         self.robot, self.predict, self.task, self.execute = robot, predict, task, execute
         self.fps, self.arm_jump, self.gripper_jump, self.jpeg_quality = (
@@ -685,9 +682,7 @@ class Client:
                 rate = done / max(time.perf_counter() - chunk_start, 1e-9)
                 io_after = robot_io_counters(self.robot)
                 io_delta = {key: io_after[key] - io_before.get(key, 0) for key in io_after}
-                self.log(
-                    **entry, executed=sent_count > 0, sent_commands=sent_count, rate_hz=rate, **io_delta
-                )
+                self.log(**entry, executed=sent_count > 0, sent_commands=sent_count, rate_hz=rate, **io_delta)
                 mode = "sent" if self.execute else "dry-run"
                 timing = (
                     f"{latency:.2f} s (server {server_s:.2f} s, network {network_s:.2f} s)"
@@ -749,8 +744,12 @@ def verify_mapping_compatibility(
     server digest under ``--eval-preset``.
     """
     expected_raw = health.get("so101_mapping_sha256") if isinstance(health, dict) else None
-    expected = expected_raw.strip().lower() if isinstance(expected_raw, str) and expected_raw.strip() else None
-    actual = mapping_sha256(mapping_path) if mapping_path is not None and Path(mapping_path).is_file() else None
+    expected = (
+        expected_raw.strip().lower() if isinstance(expected_raw, str) and expected_raw.strip() else None
+    )
+    actual = (
+        mapping_sha256(mapping_path) if mapping_path is not None and Path(mapping_path).is_file() else None
+    )
 
     if eval_preset:
         if actual is None:
@@ -763,8 +762,7 @@ def verify_mapping_compatibility(
     if expected is not None:
         if actual is None:
             raise ValueError(
-                f"server expects SO-101 mapping sha256={expected}, "
-                "but client has no --so101-mapping file"
+                f"server expects SO-101 mapping sha256={expected}, but client has no --so101-mapping file"
             )
         if actual != expected:
             raise ValueError(
@@ -1100,7 +1098,9 @@ def main():
         if value is not None and (not math.isfinite(value) or value <= 0):
             parser.error(f"--{arg.replace('_', '-')} must be positive and finite")
     url = args.url.rstrip("/")
-    auth_token = (args.auth_token if args.auth_token is not None else os.environ.get("NEXARM_API_TOKEN", "")).strip() or None
+    auth_token = (
+        args.auth_token if args.auth_token is not None else os.environ.get("NEXARM_API_TOKEN", "")
+    ).strip() or None
     auth_kw = {"auth_token": auth_token} if auth_token else {}
     is_remote_https = url.startswith("https://")
     health_timeout = max(args.timeout, 180.0) if is_remote_https else min(args.timeout, 10.0)
@@ -1111,7 +1111,9 @@ def main():
             health = require_ready(url, health_timeout, **auth_kw)
         except (OSError, ValueError) as exc:
             if is_remote_https:
-                parser.exit(1, f"Server unavailable at {url}. Check the deployment URL and auth token: {exc}\n")
+                parser.exit(
+                    1, f"Server unavailable at {url}. Check the deployment URL and auth token: {exc}\n"
+                )
             parser.exit(1, f"Server unavailable at {url}. Check the SSH tunnel: {exc}\n")
     else:
         probe_timeout = health_timeout if is_remote_https else min(args.timeout, 1.0)

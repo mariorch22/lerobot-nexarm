@@ -48,8 +48,8 @@ def _make_fake_modal():
     fake.Image = SimpleNamespace(debian_slim=lambda **kw: FakeImage())
     fake.Secret = SimpleNamespace(from_dict=lambda d: dict(d))
     fake.is_local = lambda: False
-    fake.enter = lambda *a, **kw: (lambda fn: fn)
-    fake.asgi_app = lambda *a, **kw: (lambda fn: fn)
+    fake.enter = lambda *a, **kw: lambda fn: fn
+    fake.asgi_app = lambda *a, **kw: lambda fn: fn
     return fake
 
 
@@ -149,12 +149,16 @@ def test_ensure_base_weights_downloads_once_then_skips(tmp_path):
         return str(local_dir)
 
     assert not modal_serve.base_weights_ready(vol_models, vol_marker)
-    assert modal_serve.ensure_base_weights(vol_models, vol_marker, "hf_tok", download_fn=fake_download) is True
+    assert (
+        modal_serve.ensure_base_weights(vol_models, vol_marker, "hf_tok", download_fn=fake_download) is True
+    )
     assert len(calls) == 2
     assert modal_serve.base_weights_ready(vol_models, vol_marker)
 
     calls.clear()
-    assert modal_serve.ensure_base_weights(vol_models, vol_marker, "hf_tok", download_fn=fake_download) is False
+    assert (
+        modal_serve.ensure_base_weights(vol_models, vol_marker, "hf_tok", download_fn=fake_download) is False
+    )
     assert calls == []
 
 
@@ -212,7 +216,9 @@ def test_flux3_server_lifecycle_loads_model_pops_hf_token_and_creates_app(tmp_pa
     monkeypatch.setattr(modal_serve, "download_adapter", lambda *a, **kw: adapter_path)
 
     class FakeFlux3Model:
-        def __init__(self, adapter=None, text_encoder_on_cpu=False, *, policy_dir=None, encoders_dir=None, label=None):
+        def __init__(
+            self, adapter=None, text_encoder_on_cpu=False, *, policy_dir=None, encoders_dir=None, label=None
+        ):
             recorded["model_args"] = (adapter, text_encoder_on_cpu, policy_dir, encoders_dir, label)
 
     def fake_create_app(load_model, *, eager=False, api_token=None):

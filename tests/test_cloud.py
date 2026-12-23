@@ -848,7 +848,10 @@ def test_server_eager_mode_and_bearer_auth(server):
     assert health.json()["status"] == "ready"
 
     state = [1.0, 2.0, 3.0, 4.0, 5.0, 50.0]
-    payload = {"task": "x", "frames": [{"image_scene": jpeg((0, 0, 0)), "image_wrist": jpeg((0, 0, 0)), "state": state}]}
+    payload = {
+        "task": "x",
+        "frames": [{"image_scene": jpeg((0, 0, 0)), "image_wrist": jpeg((0, 0, 0)), "state": state}],
+    }
     assert api.post("/predict", json=payload).status_code == 401
     assert api.post("/predict", json=payload, headers={"Authorization": "Bearer wrong"}).status_code == 401
     ok = api.post("/predict", json=payload, headers={"Authorization": "Bearer topsecret"})
@@ -1018,12 +1021,8 @@ def test_flux3_merge_lora_opt_in_and_health_flag(server, monkeypatch, tmp_path):
             calls.append(f"peft:{adapter}")
             return FakePeftWrapper()
 
-    fake_torch = types.SimpleNamespace(
-        cuda=types.SimpleNamespace(get_device_name=lambda idx: "FakeL20")
-    )
-    fake_factory = types.SimpleNamespace(
-        make_pre_post_processors=lambda *a, **kw: ("pre", "post")
-    )
+    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(get_device_name=lambda idx: "FakeL20"))
+    fake_factory = types.SimpleNamespace(make_pre_post_processors=lambda *a, **kw: ("pre", "post"))
     fake_flux3 = types.SimpleNamespace(Flux3Config=FakeConfig, Flux3Policy=FakeFlux3Policy)
     fake_peft = types.SimpleNamespace(PeftModel=FakePeftModel)
 

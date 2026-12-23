@@ -116,9 +116,7 @@ def load_deploy_config(
         lora_common.fail(f"invalid NEXARM_ADAPTER_REVISION: '{adapter_revision}'")
 
     gpu = (env.get("NEXARM_GPU") or DEFAULT_GPU).strip() or DEFAULT_GPU
-    scaledown_s = parse_positive_int(
-        env.get("NEXARM_SCALEDOWN_S"), DEFAULT_SCALEDOWN_S, "NEXARM_SCALEDOWN_S"
-    )
+    scaledown_s = parse_positive_int(env.get("NEXARM_SCALEDOWN_S"), DEFAULT_SCALEDOWN_S, "NEXARM_SCALEDOWN_S")
     text_encoder_on_cpu = "1" if parse_bool(env.get("NEXARM_TEXT_ENCODER_ON_CPU")) else "0"
     api_token = (env.get("NEXARM_API_TOKEN") or "").strip()
 
@@ -274,10 +272,10 @@ image = (
         "git init -q && "
         f"git fetch --quiet --no-progress --depth 1 https://github.com/huggingface/lerobot.git {LEROBOT_COMMIT} && "
         "git checkout -q FETCH_HEAD && "
-        "uv pip install --system \"torch==2.11.0\" \"torchvision==0.26.0\" --index-url https://download.pytorch.org/whl/cu128 && "
-        "uv pip install --system -e \".[training,flux3,peft,diffusion]\" && "
-        "uv pip install --system \"natten==0.21.6+torch2110cu128\" --find-links https://whl.natten.org/ && "
-        "uv pip install --system \"fastapi[standard]\" uvicorn pillow && "
+        'uv pip install --system "torch==2.11.0" "torchvision==0.26.0" --index-url https://download.pytorch.org/whl/cu128 && '
+        'uv pip install --system -e ".[training,flux3,peft,diffusion]" && '
+        'uv pip install --system "natten==0.21.6+torch2110cu128" --find-links https://whl.natten.org/ && '
+        'uv pip install --system "fastapi[standard]" uvicorn pillow && '
         "rm -rf /root/.cache/uv"
         "'"
     )

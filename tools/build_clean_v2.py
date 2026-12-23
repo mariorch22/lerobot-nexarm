@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import shutil
 import sys
@@ -78,7 +77,9 @@ def compute_episode_trim(
     """Compute half-open trim interval ``[start, end)`` and diagnostic fields for one episode."""
     n = len(actions)
     if n != len(states) or n == 0:
-        raise ValueError(f"Episode actions ({len(actions)}) and states ({len(states)}) must be equal and non-empty")
+        raise ValueError(
+            f"Episode actions ({len(actions)}) and states ({len(states)}) must be equal and non-empty"
+        )
 
     # Start trim: t0 = first synced frame; t_m = first arm deviation > 1 deg from state[t0].
     diff_as = np.max(np.abs(actions[:, :5] - states[:, :5]), axis=1)
@@ -188,10 +189,7 @@ def _sample_video_episode_stats(
     batch = np.stack(frames, axis=0)
     stats = get_feature_stats(batch, axis=(0, 2, 3), keepdims=True)
     stats["count"] = np.array([num_frames], dtype=np.int64)
-    return {
-        k: v if k == "count" else np.squeeze(v / 255.0, axis=0)
-        for k, v in stats.items()
-    }
+    return {k: v if k == "count" else np.squeeze(v / 255.0, axis=0) for k, v in stats.items()}
 
 
 def _stats_to_jsonable(stats: dict[str, dict[str, np.ndarray]]) -> dict[str, dict[str, Any]]:
@@ -413,7 +411,9 @@ def build_clean_v2(
             meta_row[f"videos/{vkey}/from_timestamp"] = new_from_ts
             meta_row[f"videos/{vkey}/to_timestamp"] = new_to_ts
 
-            src_vid = input_dir / info["video_path"].format(video_key=vkey, chunk_index=v_chunk, file_index=v_file)
+            src_vid = input_dir / info["video_path"].format(
+                video_key=vkey, chunk_index=v_chunk, file_index=v_file
+            )
             if not skip_image_stats and src_vid.is_file():
                 ep_stats[vkey] = _sample_video_episode_stats(
                     src_vid,
@@ -504,9 +504,7 @@ def build_clean_v2(
     new_info["total_frames"] = total_after
     new_info["total_tasks"] = 1
     new_info["splits"] = {"train": f"0:{n_episodes}"}
-    (output_dir / "meta" / "info.json").write_text(
-        json.dumps(new_info, indent=4) + "\n", encoding="utf-8"
-    )
+    (output_dir / "meta" / "info.json").write_text(json.dumps(new_info, indent=4) + "\n", encoding="utf-8")
 
     # Write meta/so101_mapping.json with mapping v2, SHA-256, provenance, and per-episode trims.
     raw_grp_all = np.concatenate(raw_gripper_actions_before)

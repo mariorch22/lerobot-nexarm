@@ -55,9 +55,9 @@ image = (
         "git checkout -q FETCH_HEAD && "
         "uv venv --python 3.12 && "
         "source .venv/bin/activate && "
-        "uv pip install \"torch==2.11.0\" \"torchvision==0.26.0\" --index-url https://download.pytorch.org/whl/cu128 && "
-        "uv pip install -e \".[training,flux3,peft,diffusion]\" && "
-        "uv pip install \"natten==0.21.6+torch2110cu128\" --find-links https://whl.natten.org/ && "
+        'uv pip install "torch==2.11.0" "torchvision==0.26.0" --index-url https://download.pytorch.org/whl/cu128 && '
+        'uv pip install -e ".[training,flux3,peft,diffusion]" && '
+        'uv pip install "natten==0.21.6+torch2110cu128" --find-links https://whl.natten.org/ && '
         "rm -rf /root/.cache/uv"
         "'"
     )
@@ -164,7 +164,9 @@ def main(
         token_file=TOKEN_REMOTE,
     ).encode("utf-8")
 
-    print(f"Spawning LoRA job '{run}' on deployed Modal app '{APP_NAME}' ({gpu}) -> {out_repo} ...", flush=True)
+    print(
+        f"Spawning LoRA job '{run}' on deployed Modal app '{APP_NAME}' ({gpu}) -> {out_repo} ...", flush=True
+    )
     # Hard cost cap: Modal kills the container after max_hours; checkpoints are already on the Hub.
     timeout_s = int(min(max(max_hours, 0.25) * 3600, TIMEOUT_S))
     print(f"Hard time limit: {timeout_s / 3600:.1f} h (--max-hours)", flush=True)

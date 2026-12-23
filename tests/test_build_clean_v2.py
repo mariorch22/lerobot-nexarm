@@ -130,7 +130,11 @@ def test_build_and_validate_clean_v2_synthetic(tmp_path):
         ):
             st = get_feature_stats(arr, axis=ax, keepdims=kd)
             for sk, sv in st.items():
-                row[f"stats/{k}/{sk}"] = [int(x) for x in np.asarray(sv).reshape(-1)] if sk == "count" else np.asarray(sv, dtype=np.float64).tolist()
+                row[f"stats/{k}/{sk}"] = (
+                    [int(x) for x in np.asarray(sv).reshape(-1)]
+                    if sk == "count"
+                    else np.asarray(sv, dtype=np.float64).tolist()
+                )
         for vkey in ("observation.images.scene", "observation.images.wrist"):
             for sk, sv in img_stat.items():
                 row[f"stats/{vkey}/{sk}"] = sv
@@ -144,7 +148,9 @@ def test_build_and_validate_clean_v2_synthetic(tmp_path):
         pa.table(
             {
                 "action": pa.array(np.concatenate(actions_all).tolist(), type=pa.list_(pa.float32())),
-                "observation.state": pa.array(np.concatenate(states_all).tolist(), type=pa.list_(pa.float32())),
+                "observation.state": pa.array(
+                    np.concatenate(states_all).tolist(), type=pa.list_(pa.float32())
+                ),
                 "timestamp": pa.array(np.concatenate(ts_all), type=pa.float32()),
                 "frame_index": pa.array(np.concatenate(fi_all), type=pa.int64()),
                 "episode_index": pa.array(np.concatenate(ei_all), type=pa.int64()),
@@ -154,7 +160,9 @@ def test_build_and_validate_clean_v2_synthetic(tmp_path):
         ),
         src / "data" / "chunk-000" / "file-000.parquet",
     )
-    pq.write_table(pa.Table.from_pylist(ep_rows), src / "meta" / "episodes" / "chunk-000" / "file-000.parquet")
+    pq.write_table(
+        pa.Table.from_pylist(ep_rows), src / "meta" / "episodes" / "chunk-000" / "file-000.parquet"
+    )
     pd.DataFrame({"task_index": [0]}, index=pd.Index(["old task"], name="task")).to_parquet(
         src / "meta" / "tasks.parquet"
     )
@@ -194,7 +202,9 @@ def test_build_and_validate_clean_v2_synthetic(tmp_path):
     # Check video from_timestamp shifted by trim_front / fps.
     dst_ep = pq.read_table(dst / "meta" / "episodes" / "chunk-000" / "file-000.parquet")
     assert dst_ep["videos/observation.images.scene/from_timestamp"][0].as_py() == pytest.approx(15 / fps)
-    assert dst_ep["videos/observation.images.scene/from_timestamp"][1].as_py() == pytest.approx((80 + 15) / fps)
+    assert dst_ep["videos/observation.images.scene/from_timestamp"][1].as_py() == pytest.approx(
+        (80 + 15) / fps
+    )
 
     # Check task string, mapping metadata, and dataset card warning.
     dst_tasks = pq.read_table(dst / "meta" / "tasks.parquet")

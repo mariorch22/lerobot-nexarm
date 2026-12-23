@@ -481,7 +481,9 @@ def test_http_predict_and_require_ready_send_bearer_token(monkeypatch):
 
     def fake_urlopen(req, timeout=None):
         seen.append((req.full_url, dict(req.header_items())))
-        return FakeResponse({"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32})
+        return FakeResponse(
+            {"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32}
+        )
 
     monkeypatch.setattr(client.urllib.request, "urlopen", fake_urlopen)
     health = client.require_ready("https://demo.modal.run", 10.0, auth_token="secret123")
@@ -528,7 +530,13 @@ def test_cli_auto_negotiates_from_health_and_uses_env_auth_token(monkeypatch, tm
 
     def fake_probe(url, timeout, *, auth_token=None):
         captured["probe"] = (url, timeout, auth_token)
-        return {"status": "ready", "model": "pi05 (L20)", "policy_type": "pi05", "n_obs_steps": 1, "n_action_steps": 20}
+        return {
+            "status": "ready",
+            "model": "pi05 (L20)",
+            "policy_type": "pi05",
+            "n_obs_steps": 1,
+            "n_action_steps": 20,
+        }
 
     def fake_http_predict(url, timeout, *, auth_token=None):
         captured["predict"] = (url, timeout, auth_token)
@@ -597,7 +605,9 @@ def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path)
     monkeypatch.setattr(
         client,
         "http_predict",
-        lambda url, timeout, **kw: (lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}),
+        lambda url, timeout, **kw: (
+            lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}
+        ),
     )
     monkeypatch.setattr(client, "precise_sleep", lambda _: None)
     log_path = tmp_path / "header.jsonl"
@@ -805,7 +815,11 @@ def test_main_exits_1_and_logs_startup_unstable_without_calling_predict(monkeypa
         return _fn
 
     log_path = tmp_path / "unstable.jsonl"
-    monkeypatch.setattr(client, "require_ready", lambda url, timeout, **kw: {"status": "ready", "n_obs_steps": 8, "n_action_steps": 32})
+    monkeypatch.setattr(
+        client,
+        "require_ready",
+        lambda url, timeout, **kw: {"status": "ready", "n_obs_steps": 8, "n_action_steps": 32},
+    )
     monkeypatch.setattr(client, "load_follower", lambda path: UnstableRobot())
     monkeypatch.setattr(client, "http_predict", fake_http_predict)
     monkeypatch.setattr(
@@ -956,7 +970,9 @@ def test_reduce_payload_encodes_only_snapshots_lazily_and_keeps_all_states(monke
     assert len(encode_calls) == 4
 
     # Payload is dramatically smaller than full 8-frame encoding.
-    full_runner = client.Client(robot, plan_towards(0), "test", history=8, plan_steps=32, reduce_payload=False)
+    full_runner = client.Client(
+        robot, plan_towards(0), "test", history=8, plan_steps=32, reduce_payload=False
+    )
     full_runner.frames = runner.frames
     encoded_full = full_runner._build_request_frames(list(full_runner.frames))
     assert all("image_scene" in f and "image_wrist" in f for f in encoded_full)
@@ -1110,7 +1126,9 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
     monkeypatch.setattr(
         client,
         "http_predict",
-        lambda url, timeout, **kw: (lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}),
+        lambda url, timeout, **kw: (
+            lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}
+        ),
     )
     monkeypatch.setattr(client, "precise_sleep", lambda _: None)
 
@@ -1194,14 +1212,23 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
     monkeypatch.setattr(
         client,
         "load_follower",
-        lambda path: (loaded_configs.append(path) or DummyRobot()),
+        lambda path: loaded_configs.append(path) or DummyRobot(),
     )
     monkeypatch.setattr(client, "wait_stable_state", lambda *a, **kw: [0.0, 0.0, 0.0, 0.0, 0.0, 50.0])
     default_cfg_log = tmp_path / "preset_default_cfg.jsonl"
     monkeypatch.setattr(
         sys,
         "argv",
-        ["client.py", "--eval-preset", "--task", "pick up pawn", "--max-plans", "1", "--log", str(default_cfg_log)],
+        [
+            "client.py",
+            "--eval-preset",
+            "--task",
+            "pick up pawn",
+            "--max-plans",
+            "1",
+            "--log",
+            str(default_cfg_log),
+        ],
     )
     client.main()
     assert loaded_configs == [Path("examples/nexarm/inference_f3a_live.yaml")]
@@ -1255,7 +1282,7 @@ def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatc
     monkeypatch.setattr(
         client,
         "http_predict",
-        lambda url, timeout, **kw: (lambda task, frames: predict_calls.append(1)),
+        lambda url, timeout, **kw: lambda task, frames: predict_calls.append(1),
     )
     monkeypatch.setattr(
         sys,
