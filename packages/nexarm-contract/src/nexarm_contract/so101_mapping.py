@@ -4,7 +4,7 @@ Mapping per joint:
     q_so101 = s * k * q_nexarm + o
     q_nexarm = (q_so101 - o) / (s * k)
 
-Reads parameters and calibration limits from ``calib/nexarm_to_so101.json`` and
+Reads parameters and calibration limits from a mapping JSON (see ``nexarm_contract.mappings``) and
 optionally tightens arm joint limits from the host NexArm calibration JSON.
 """
 
@@ -16,9 +16,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-JOINT_NAMES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+from .joints import JOINT_NAMES
+from .mappings import MAPPINGS, resolve_mapping
+
 DEGREES_PER_TICK = 360.0 / 4095.0
-DEFAULT_MAPPING_PATH = Path(__file__).resolve().parents[2] / "calib" / "nexarm_to_so101.json"
+DEFAULT_MAPPING_PATH = MAPPINGS["v1"]
 
 
 def _require_finite(name: str, value: float) -> float:
@@ -171,13 +173,16 @@ def calibration_limits_from_file(
 
 
 def load_so101_mapping(
-    path: Path = DEFAULT_MAPPING_PATH,
+    path: str | Path = DEFAULT_MAPPING_PATH,
     *,
     calibration_path: Path | None = None,
     use_degrees: bool = True,
 ) -> SO101Mapping:
-    """Load an ``SO101Mapping`` from JSON and optionally override limits from follower calibration."""
-    path = Path(path)
+    """Load an ``SO101Mapping`` from JSON and optionally override limits from follower calibration.
+
+    ``path`` may also be a bundled mapping name (``v1`` or ``v2``).
+    """
+    path = resolve_mapping(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     joints_raw = data.get("joints")
     if not isinstance(joints_raw, Mapping) or set(joints_raw.keys()) != set(JOINT_NAMES):

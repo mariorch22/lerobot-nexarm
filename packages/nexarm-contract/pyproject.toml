@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-contract"
+version = "0.1.0"
+description = "NexArm joint names, NexArm <-> SO-101 mapping and the policy wire format"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nexarm_contract = ["mappings/*.json"]
