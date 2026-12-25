@@ -1,16 +1,11 @@
-import importlib.util
-from pathlib import Path
-
 import pytest
 
 
 @pytest.fixture
 def diagnostics():
-    path = Path(__file__).resolve().parents[1] / "scripts" / "diagnose_nexarm.py"
-    spec = importlib.util.spec_from_file_location("diagnose_nexarm", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from nexarm_client import diagnose
+
+    return diagnose
 
 
 @pytest.mark.parametrize("drop_replies", [False, True])

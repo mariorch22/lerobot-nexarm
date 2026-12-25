@@ -200,7 +200,7 @@ def main():
     parser.add_argument(
         "--camera-config",
         type=Path,
-        help="Load only robot.cameras from a LeRobot YAML file, e.g. examples/nexarm/teleoperate.yaml",
+        help="Load only robot.cameras from a LeRobot YAML file, e.g. configs/teleoperate.yaml",
     )
     parser.add_argument(
         "--display-data",

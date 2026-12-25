@@ -1,4 +1,3 @@
-import importlib.util
 import math
 import struct
 from pathlib import Path
@@ -21,11 +20,9 @@ def forbid_real_cameras_and_viewer(monkeypatch):
 
 @pytest.fixture
 def raw_teleop():
-    path = Path(__file__).resolve().parents[1] / "scripts" / "teleoperate_raw.py"
-    spec = importlib.util.spec_from_file_location("teleoperate_raw", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from nexarm_client import teleoperate_raw
+
+    return teleoperate_raw
 
 
 @pytest.fixture
@@ -166,7 +163,7 @@ def test_invalid_arguments_fail_before_opening_any_port(raw_teleop, kwargs):
 def test_load_existing_camera_example_without_loading_calibration(raw_teleop):
     from lerobot.cameras.opencv import OpenCVCameraConfig
 
-    path = Path(__file__).resolve().parents[1] / "examples" / "nexarm" / "teleoperate.yaml"
+    path = Path(__file__).resolve().parents[3] / "configs" / "teleoperate.yaml"
     configs = raw_teleop.load_camera_configs(path)
     assert list(configs) == ["scene", "wrist"]
     for name, index in [("scene", 1), ("wrist", 2)]:
@@ -353,7 +350,7 @@ def test_serial_failure_also_closes_cameras_and_viewer(raw_teleop, arms, camera_
 def test_cli_camera_config_enables_viewer_unless_disabled(
     raw_teleop, monkeypatch, display_args, expected, fps_args
 ):
-    path = Path(__file__).resolve().parents[1] / "examples" / "nexarm" / "teleoperate.yaml"
+    path = Path(__file__).resolve().parents[3] / "configs" / "teleoperate.yaml"
     run = MagicMock()
     monkeypatch.setattr(raw_teleop, "teleoperate", run)
     monkeypatch.setattr(

@@ -1,8 +1,8 @@
 """Benchmark ``POST /predict`` latency, payload size, and keep-alive reuse.
 
-python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3
-python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3 --reduce-payload
-python scripts/benchmark_predict.py --url http://127.0.0.1:8000 -n 20 --warmup 3 --no-keep-alive
+uv run nexarm-benchmark --url http://127.0.0.1:8000 -n 20 --warmup 3
+uv run nexarm-benchmark --url http://127.0.0.1:8000 -n 20 --warmup 3 --reduce-payload
+uv run nexarm-benchmark --url http://127.0.0.1:8000 -n 20 --warmup 3 --no-keep-alive
 """
 
 import argparse
@@ -10,18 +10,15 @@ import json
 import math
 import os
 import statistics
-import sys
 import time
 import urllib.request
 from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "cloud") not in sys.path:
-    sys.path.insert(0, str(ROOT / "cloud"))
-
-import client as cloud_client  # noqa: E402
+from .negotiation import resolve_image_indices, resolve_policy_settings
+from .payload import encode_image, encode_request_body
+from .transport import PersistentHTTPClient, auth_headers, parse_server_seconds, probe_health, sanitize_url
 
 
 def _percentile(values: list[float], pct: float) -> float:
@@ -62,8 +59,8 @@ def _build_frames(
         if i in keep:
             scene = rng.integers(0, 256, size=shape, dtype=np.uint8)
             wrist = rng.integers(0, 256, size=shape, dtype=np.uint8)
-            item["image_scene"] = cloud_client.encode_image(scene, resize=resize)
-            item["image_wrist"] = cloud_client.encode_image(wrist, resize=resize)
+            item["image_scene"] = encode_image(scene, resize=resize)
+            item["image_wrist"] = encode_image(wrist, resize=resize)
         frames.append(item)
     return frames
 
@@ -94,13 +91,13 @@ def run_benchmark(
 ) -> dict:
     base_url = url.rstrip("/")
     token = (auth_token or "").strip() or None
-    headers = {"Content-Type": "application/json", **cloud_client._auth_headers(token)}
+    headers = {"Content-Type": "application/json", **auth_headers(token)}
     health_timeout = max(timeout, 180.0) if base_url.startswith("https://") else min(timeout, 10.0)
-    health = cloud_client.probe_health(base_url, health_timeout, auth_token=token)
-    eff_history, _, eff_resize = cloud_client.resolve_policy_settings(
+    health = probe_health(base_url, health_timeout, auth_token=token)
+    eff_history, _, eff_resize = resolve_policy_settings(
         health, history=history, plan_steps=None, resize_images=resize
     )
-    image_indices = cloud_client.resolve_image_indices(health, eff_history)
+    image_indices = resolve_image_indices(health, eff_history)
     effective_indices = (
         image_indices if (reduce_payload and image_indices is not None) else list(range(eff_history))
     )
@@ -110,10 +107,10 @@ def run_benchmark(
         reduce_payload=reduce_payload,
         image_indices=image_indices,
     )
-    body = cloud_client.encode_request_body(task, frames)
+    body = encode_request_body(task, frames)
     payload_bytes = len(body)
 
-    http = cloud_client.PersistentHTTPClient(base_url, timeout) if keep_alive else None
+    http = PersistentHTTPClient(base_url, timeout) if keep_alive else None
 
     def _call() -> tuple[dict, float]:
         t0 = time.perf_counter()
@@ -132,7 +129,7 @@ def run_benchmark(
         for _ in range(requests):
             answer, elapsed = _call()
             latency_s.append(elapsed)
-            srv = cloud_client._parse_server_seconds(answer)
+            srv = parse_server_seconds(answer)
             if srv is not None:
                 server_s.append(srv)
                 network_s.append(max(0.0, elapsed - srv))
@@ -141,7 +138,7 @@ def run_benchmark(
             http.close()
 
     return {
-        "url": cloud_client.sanitize_url(base_url),
+        "url": sanitize_url(base_url),
         "keep_alive": keep_alive,
         "reduce_payload": reduce_payload,
         "resize": eff_resize,

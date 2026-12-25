@@ -1,4 +1,4 @@
-"""A simulated NexArm follower in MuJoCo, as a stand-in robot for cloud/client.py.
+"""A simulated NexArm follower in MuJoCo, as a stand-in robot for nexarm-client.
 
 It tests the control loop with moving images and real physics. It does not show whether
 a model solves the task on the real arm: the images are rendered.
@@ -20,7 +20,7 @@ import cv2
 import mujoco
 import numpy as np
 
-from lerobot_robot_nexarm.bus import JOINT_NAMES
+from nexarm_contract import JOINT_NAMES
 
 KEYS = [f"{name}.pos" for name in JOINT_NAMES]
 JOINTS = [

@@ -1,6 +1,6 @@
 """Live scene camera alignment helper (50/50 blend vs training reference frame).
 
-Opens ONLY the scene camera configured in ``examples/nexarm/inference.yaml`` (no robot /
+Opens ONLY the scene camera configured in ``configs/inference.yaml`` (no robot /
 serial connection), blends it 50/50 with the first scene frame of training episode 0 from
 ``data/nexarm_queenskiss_v1_so101``, and overlays the board-centre offset
 ``(dx, dy, rotation, scale)`` updated ~2x per second.
@@ -29,9 +29,9 @@ from PIL import Image, ImageTk
 
 import lerobot_robot_nexarm  # noqa: F401 (registers nexarm_follower RobotConfig)
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CONFIG = REPO_ROOT / "examples" / "nexarm" / "inference.yaml"
-DEFAULT_DATASET = REPO_ROOT.parent / "data" / "nexarm_queenskiss_v1_so101"
+# Relative to the repository root, where the tools are run from.
+DEFAULT_CONFIG = Path("configs/inference.yaml")
+DEFAULT_DATASET = Path("../data/nexarm_queenskiss_v1_so101")
 DEFAULT_EPISODE = 0
 DEFAULT_CAMERA = "scene"
 

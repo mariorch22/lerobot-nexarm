@@ -1,20 +1,20 @@
-"""Simulated follower for the cloud client. Needs mujoco and the external arm model, else skipped."""
+"""Simulated follower for the policy client. Needs mujoco and the external arm model, else skipped."""
 
-import importlib.util
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 SCENE = ROOT / "third_party" / "khanhthanhdev-lerobot-nexarm" / "sim" / "description" / "mjcf" / "scene.xml"
 
-pytest.importorskip("mujoco", reason="run with: uv run --with mujoco pytest")
+pytest.importorskip("mujoco", reason="install the [sim] extra: uv sync --extra sim")
 if not SCENE.is_file():
-    pytest.skip("arm model not cloned into third_party/ (see cloud/README.md)", allow_module_level=True)
+    pytest.skip(
+        "arm model not cloned into third_party/ (see packages/nexarm-train/README.md)",
+        allow_module_level=True,
+    )
 
-spec = importlib.util.spec_from_file_location("cloud_sim", ROOT / "cloud" / "sim.py")
-sim = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sim)
+from nexarm_client import sim  # noqa: E402
 
 
 def test_simulated_arm_follows_commands_and_clips_them():

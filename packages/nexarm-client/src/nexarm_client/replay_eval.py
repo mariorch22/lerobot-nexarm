@@ -1,9 +1,9 @@
 """Compare the model's plans with what the human did, on recorded episodes. No robot needed.
 
-    uv run python cloud/replay_eval.py --dataset outputs/datasets/NAME --episodes 14 15 16 17
+    uv run nexarm-replay-eval --dataset outputs/datasets/NAME --episodes 14 15 16 17
 
 At several moments of an episode it sends the eight recorded ticks up to that moment to the
-running server (cloud/server.py behind the tunnel), exactly as cloud/client.py would, and
+running server (nexarm-server behind the tunnel), exactly as nexarm-client would, and
 compares the 32 planned commands with the 32 commands the human gave next.
 
 Use held-out episodes: LeRobot's LoRA recipe trains on the first 80 % and keeps the last 20 %.
@@ -17,10 +17,14 @@ from pathlib import Path
 import av
 import numpy as np
 import pandas as pd
-from client import HISTORY, encode_image, http_predict
 
-from lerobot_robot_nexarm.bus import JOINT_NAMES
-from lerobot_robot_nexarm.so101_mapping import load_so101_mapping
+from nexarm_contract import JOINT_NAMES
+from nexarm_contract.mappings import resolve_mapping
+from nexarm_contract.so101_mapping import load_so101_mapping
+from nexarm_contract.wire import HISTORY
+
+from .payload import encode_image
+from .transport import http_predict
 
 
 def video_frames(root: Path, episode: pd.Series, camera: str, indices: set[int]) -> dict[int, np.ndarray]:
@@ -52,11 +56,10 @@ def main():
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument(
         "--so101-mapping",
-        type=Path,
+        type=resolve_mapping,
         default=None,
         help=(
-            "JSON mapping file (e.g. calib/nexarm_to_so101.json) to forward-map "
-            "raw NexArm state and inverse-map SO-101 commands"
+            "mapping (v1, v2 or a JSON path) to forward-map raw NexArm state and inverse-map SO-101 commands"
         ),
     )
     args = parser.parse_args()

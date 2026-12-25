@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-client"
+version = "0.1.0"
+description = "Laptop-side NexArm runtime: policy client loop, evaluation and hardware tools"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    "lerobot_robot_nexarm",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+sim = ["mujoco>=3"]
+
+[project.scripts]
+nexarm-client = "nexarm_client.cli:main"
+nexarm-eval-preset = "nexarm_client.eval_preset:main"
+nexarm-replay-eval = "nexarm_client.replay_eval:main"
+nexarm-benchmark = "nexarm_client.benchmark:main"
+nexarm-teleop-raw = "nexarm_client.teleoperate_raw:main"
+nexarm-diagnose = "nexarm_client.diagnose:main"
+nexarm-align-camera = "nexarm_client.align_camera:main"
+nexarm-lab13-rollout = "nexarm_client.lab13_rollout:main"
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+lerobot_robot_nexarm = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]

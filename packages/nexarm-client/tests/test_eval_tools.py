@@ -1,20 +1,15 @@
-"""Tests for live-loop scripts (benchmark, eval launcher, Slurm serve scripts) without GPU/hardware."""
+"""Tests for the benchmark and the live eval launcher without GPU/hardware."""
 
-import importlib.util
+import importlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+_MODULES = {"benchmark_predict": "benchmark", "eval_live_preset": "eval_preset"}
 
 
 def _load_script(name: str):
-    path = ROOT / "scripts" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"script_{name}", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module(f"nexarm_client.{_MODULES[name]}")
 
 
 def test_benchmark_predict_keep_alive_no_keep_alive_and_reduce_payload(tmp_path):
@@ -147,47 +142,6 @@ def test_benchmark_predict_keep_alive_no_keep_alive_and_reduce_payload(tmp_path)
         srv.server_close()
 
 
-def test_serve_pi05_v4_slurm_uses_full_card_and_v1_mapping():
-    text = (ROOT / "scripts" / "serve_pi05_v4.slurm").read_text(encoding="utf-8")
-    assert text.startswith("#!/usr/bin/env bash") and "\r" not in text
-    directives = [line for line in text.splitlines() if line.startswith("#SBATCH")]
-    assert "#SBATCH --gres=gpu:l20:1" in directives
-    assert not any("shard" in line or "-p debug" in line for line in directives)
-    assert "export HF_HUB_OFFLINE=1" in text
-    assert "pi05_queenskiss_base_vision_v4/checkpoints/018000/pretrained_model" in text
-    assert "calib/nexarm_to_so101.json}" in text  # v1 default, never the v2 F3A mapping
-    assert "--so101-mapping" in text and "--pi05" in text
-    assert 'N_ACTION_STEPS="${N_ACTION_STEPS:-32}"' in text  # matches client --eval-preset
-
-
-def test_serve_f3a_slurm_configuration_and_preflight():
-    text = (ROOT / "scripts" / "serve_f3a.slurm").read_text(encoding="utf-8")
-    assert text.startswith("#!/usr/bin/env bash")
-    assert "#SBATCH --gres=gpu:1" in text
-    assert "#SBATCH --mem=48G" in text
-    # Must only mention shard:1 in a warning comment, never as an active #SBATCH directive.
-    assert not any(line.startswith("#SBATCH") and "shard" in line for line in text.splitlines())
-    assert "export HF_HUB_OFFLINE=1" in text
-    for var in (
-        "POLICY_DIR",
-        "ENCODERS_DIR",
-        "ADAPTER_DIR",
-        "MAPPING_PATH",
-        "TEXT_ENCODER_ON_CPU",
-        "MERGE_LORA",
-        "PORT",
-    ):
-        assert var in text
-    assert "/data/raachmario/" in text
-    assert "baseline-clean108-split-step8500" in text
-    assert "pretrained_model" in text
-    assert "--policy-dir" in text
-    assert "--encoders-dir" in text
-    assert "--so101-mapping" in text
-    assert "scp -r" in text
-    assert "ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180" in text
-
-
 def test_benchmark_predict_autodetects_resize_handles_missing_indices_and_https_timeout(monkeypatch):
     bench = _load_script("benchmark_predict")
     seen_probe_timeouts: list[float] = []
@@ -224,8 +178,8 @@ def test_benchmark_predict_autodetects_resize_handles_missing_indices_and_https_
             seed=seed,
         )
 
-    monkeypatch.setattr(bench.cloud_client, "probe_health", fake_probe)
-    monkeypatch.setattr(bench.cloud_client, "PersistentHTTPClient", FakeHTTP)
+    monkeypatch.setattr(bench, "probe_health", fake_probe)
+    monkeypatch.setattr(bench, "PersistentHTTPClient", FakeHTTP)
     monkeypatch.setattr(bench, "_build_frames", spy_build_frames)
 
     summary = bench.run_benchmark(
@@ -245,29 +199,6 @@ def test_benchmark_predict_autodetects_resize_handles_missing_indices_and_https_
     assert summary["image_indices"] == [0, 1, 2]  # never null when server omits image_indices
 
 
-def test_train_f3a_slurm_configuration_and_guards():
-    text = (ROOT / "scripts" / "train_f3a_slurm.sh").read_text(encoding="utf-8")
-    assert text.startswith("#!/usr/bin/env bash")
-    assert "#SBATCH --gres=gpu:1" in text
-    assert "#SBATCH --mem=48G" in text
-    assert "#SBATCH --requeue" in text
-    assert "export HF_HUB_OFFLINE=1" in text
-    assert "AUG_CROP_FRACTION = 0.95" in text
-    assert "AUG_BRIGHTNESS = 0.3" in text
-    assert "--policy.augment=true" in text
-    assert "--dataset.eval_split=0.0" in text
-    assert 'BASE_UPDATES="${BASE_UPDATES:-16585}"' in text
-    assert "STEPS=$(( BASE_UPDATES * GRAD_ACCUM ))" in text
-    assert 'SAVE_FREQ="${SAVE_FREQ:-1000}"' in text
-    assert "checkpoints/last/pretrained_model/train_config.json" in text
-    assert "--resume=true" in text
-    assert 'DATASET_REV}" == "latest"' in text
-    assert "SMOKE" in text
-    assert "sinfo" in text
-    assert "scp -r" in text
-    assert "/data/raachmario/" in text
-
-
 def _eval_command(capsys, *extra: str) -> list[str]:
     preset = _load_script("eval_live_preset")
     assert preset.main(["--task", "QueensKiss", *extra]) == 0  # dry-run: prints only
@@ -282,25 +213,18 @@ def test_eval_live_preset_default_uses_client_eval_preset(capsys):
 def test_eval_live_preset_prefetch_variant_spells_out_locked_values(capsys):
     cmd = _eval_command(capsys, "--prefetch-steps", "12", "--blend-steps", "4", "--max-arm-travel", "40")
     assert "--eval-preset" not in cmd
-    flags = dict(zip(cmd[2::2], cmd[3::2], strict=False))
+    flags = dict(zip(cmd[3::2], cmd[4::2], strict=False))
     assert flags["--prefetch-steps"] == "12" and flags["--blend-steps"] == "4"
     assert (flags["--plan-steps"], flags["--arm-jump"], flags["--gripper-jump"]) == ("32", "15.0", "30.0")
-    # shlex.join quotes Windows paths with backslashes.
-    assert flags["--so101-mapping"].strip("'\"").endswith("nexarm_to_so101.json")
+    assert flags["--so101-mapping"] == "v1"
     assert "--max-arm-travel" in cmd
 
 
 def test_eval_live_preset_locked_values_match_client_preset():
-    import ast
+    from nexarm_client.cli import EVAL_PRESET_VALUES
 
     preset = _load_script("eval_live_preset")
-    tree = ast.parse((ROOT / "cloud" / "client.py").read_text(encoding="utf-8"))
-    values = next(
-        ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "EVAL_PRESET_VALUES"
-    )
-    assert values == {**preset.LOCKED_VALUES, "prefetch_steps": 0, "blend_steps": 0}
+    assert EVAL_PRESET_VALUES == {**preset.LOCKED_VALUES, "prefetch_steps": 0, "blend_steps": 0}
 
 
 def test_eval_live_preset_rejects_invalid_prefetch(capsys):

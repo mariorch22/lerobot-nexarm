@@ -1,9 +1,9 @@
 """Dry-run (default) or execute an ACT policy on the NexArm follower.
 
-    uv run python scripts/rollout_act_lab13.py                     # dry-run: log 60 s
-    uv run python scripts/rollout_act_lab13.py --execute           # real control
-    uv run python scripts/rollout_act_lab13.py --duration 10       # short test
-    uv run python scripts/rollout_act_lab13.py --config examples/nexarm/inference.yaml
+    uv run nexarm-lab13-rollout                     # dry-run: log 60 s
+    uv run nexarm-lab13-rollout --execute           # real control
+    uv run nexarm-lab13-rollout --duration 10       # short test
+    uv run nexarm-lab13-rollout --config configs/inference.yaml
 
 Output is always appended to ``outputs/lab13/act_rollout.jsonl``.
 Ctrl+C stops cleanly: the arm holds torque and the follower stays in bridge mode.
@@ -19,11 +19,10 @@ from pathlib import Path
 import numpy as np
 import torch
 
-HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parent
-DEFAULT_CHECKPOINT = PROJECT / "outputs" / "lab13" / "nexarm_act" / "pretrained_model"
-DEFAULT_CONFIG = PROJECT / "examples" / "nexarm" / "inference.yaml"
-LOG_PATH = PROJECT / "outputs" / "lab13" / "act_rollout.jsonl"
+# Relative to the repository root, where the tools are run from.
+DEFAULT_CHECKPOINT = Path("outputs/lab13/nexarm_act/pretrained_model")
+DEFAULT_CONFIG = Path("configs/inference.yaml")
+LOG_PATH = Path("outputs/lab13/act_rollout.jsonl")
 DATASET_REPO = "mario/nexarm_pick_lab13_20261126_162957"
 DATASET_ROOT = Path.home() / ".cache" / "huggingface" / "lerobot" / DATASET_REPO
 

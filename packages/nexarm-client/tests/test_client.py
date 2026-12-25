@@ -1,7 +1,6 @@
 """Cloud client loop against a fake follower and the mock server. No hardware, no network."""
 
 import base64
-import importlib.util
 import json
 import sys
 import time
@@ -12,26 +11,19 @@ import numpy as np
 import pytest
 from serial import SerialException
 
-ROOT = Path(__file__).resolve().parents[1]
+from nexarm_client import cli, guards, loop, negotiation, payload, robots, transport
+from nexarm_contract import mappings
+
+REPO = Path(__file__).resolve().parents[3]
 
 
-def load(name: str):
-    spec = importlib.util.spec_from_file_location(f"cloud_{name}", ROOT / "cloud" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-client = load("client")
-
-
-class Robot(client.FakeRobot):
+class Robot(robots.FakeRobot):
     def __init__(self):
         super().__init__()
         self.sent = []
 
     def send_action(self, action):
-        self.sent.append([action[key] for key in client.KEYS])
+        self.sent.append([action[key] for key in robots.KEYS])
         return super().send_action(action)
 
 
@@ -51,13 +43,13 @@ def plan_towards(offset: float, calls: list | None = None):
 
 
 def fast(robot, predict, **options):
-    return client.Client(robot, predict, "pick up the block", fps=2000, **options)
+    return loop.Client(robot, predict, "pick up the block", fps=2000, **options)
 
 
 def test_image_is_squashed_to_256_and_keeps_rgb_order():
     red = np.zeros((480, 640, 3), dtype=np.uint8)
     red[..., 0] = 255
-    jpeg = np.frombuffer(base64.b64decode(client.encode_image(red)), dtype=np.uint8)
+    jpeg = np.frombuffer(base64.b64decode(payload.encode_image(red)), dtype=np.uint8)
     decoded = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)[..., ::-1]  # back to RGB
     assert decoded.shape == (256, 256, 3)
     assert decoded[..., 0].mean() > 240 and decoded[..., 2].mean() < 15
@@ -69,7 +61,7 @@ def test_resize_for_flux3_matches_flux3_packing_compose_canvas():
 
     rng = np.random.default_rng(7)
     rgb = rng.integers(0, 256, size=(480, 640, 3), dtype=np.uint8)
-    resized = client.resize_for_flux3(rgb)
+    resized = payload.resize_for_flux3(rgb)
     assert resized.shape == (256, 256, 3) and resized.dtype == np.uint8
 
     # Exact reference from FLUX 3 Action training/inference (side_by_side, canvas_hw=(256, 512))
@@ -86,14 +78,14 @@ def test_resize_for_flux3_matches_flux3_packing_compose_canvas():
     assert max_pixel_diff <= 0.5 + 1e-4
 
     # Already-256x256 input passes through untouched.
-    assert np.array_equal(client.resize_for_flux3(resized), resized)
+    assert np.array_equal(payload.resize_for_flux3(resized), resized)
 
 
 def test_jump_guard_uses_separate_limits_for_arm_and_gripper():
     state = [0, 0, 0, 0, 0, 50]
-    assert client.jump(state, [15, -15, 0, 0, 0, 80], 15, 30) is None
-    assert client.jump(state, [0, 0, 15.1, 0, 0, 50], 15, 30).startswith("elbow_flex")
-    assert client.jump(state, [0, 0, 0, 0, 0, 81], 15, 30).startswith("gripper")
+    assert guards.jump(state, [15, -15, 0, 0, 0, 80], 15, 30) is None
+    assert guards.jump(state, [0, 0, 15.1, 0, 0, 50], 15, 30).startswith("elbow_flex")
+    assert guards.jump(state, [0, 0, 0, 0, 0, 81], 15, 30).startswith("gripper")
 
 
 def test_dry_run_never_sends_and_never_claims_a_command():
@@ -215,10 +207,10 @@ def test_unavailable_server_stops_before_loading_real_follower(monkeypatch, caps
         pytest.fail("Server availability must be checked before loading the follower")
 
     monkeypatch.setattr(sys, "argv", ["client.py", "--task", "test", "--config", "robot.yaml", "--execute"])
-    monkeypatch.setattr(client, "require_ready", unavailable)
-    monkeypatch.setattr(client, "load_follower", load_follower)
+    monkeypatch.setattr(cli, "require_ready", unavailable)
+    monkeypatch.setattr(cli, "load_follower", load_follower)
     with pytest.raises(SystemExit, match="1"):
-        client.main()
+        cli.main()
     assert "Check the SSH tunnel" in capsys.readouterr().err
 
 
@@ -242,7 +234,7 @@ def test_chunk_runs_at_30_hz_and_is_logged(tmp_path):
         return predict(task, frames)
 
     start = time.perf_counter()
-    client.Client(robot, one_plan, "pick up the block", execute=True, log_path=log).run()
+    loop.Client(robot, one_plan, "pick up the block", execute=True, log_path=log).run()
     elapsed = time.perf_counter() - start
     assert 32 / 30 <= elapsed < 32 / 30 + 0.4
     entry = json.loads(log.read_text().splitlines()[0])
@@ -280,18 +272,18 @@ def test_follower_exposes_serial_counters_without_connecting(tmp_path):
 
     robot = NexArmFollower(NexArmFollowerConfig(port="COM_TEST", calibration_dir=tmp_path))
     assert robot.readback_timeouts == 0
-    assert client.robot_io_counters(robot) == {"bus_rejected_replies": 0, "readback_timeouts": 0}
+    assert robots.robot_io_counters(robot) == {"bus_rejected_replies": 0, "readback_timeouts": 0}
 
 
 def test_example_config_builds_the_follower_without_hardware(tmp_path, calibration, monkeypatch):
     from lerobot_robot_nexarm.calibration import CalibrationError, save_calibration
 
     monkeypatch.chdir(tmp_path)  # calibration_dir in the example is relative
-    config = ROOT / "examples" / "nexarm" / "inference.yaml"
+    config = REPO / "configs" / "inference.yaml"
     with pytest.raises(CalibrationError):
-        client.load_follower(config)  # no calibration yet: refuse before connecting
+        robots.load_follower(config)  # no calibration yet: refuse before connecting
     save_calibration(tmp_path / "calibration" / "follower" / "follower.json", calibration)
-    robot = client.load_follower(config)
+    robot = robots.load_follower(config)
     assert set(robot.cameras) == {"scene", "wrist"} and not robot.is_connected
 
 
@@ -368,40 +360,16 @@ def test_cli_default_timeout_is_30_seconds(monkeypatch, tmp_path):
             str(tmp_path / "client.jsonl"),
         ],
     )
-    monkeypatch.setattr(client, "http_predict", fake_http_predict)
-    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
-    client.main()
+    monkeypatch.setattr(cli, "http_predict", fake_http_predict)
+    monkeypatch.setattr(loop, "precise_sleep", lambda _: None)
+    cli.main()
     assert recorded["timeout"] == 30.0
-
-
-def test_client_against_the_mock_server():
-    pytest.importorskip("fastapi", reason="run with: uv run --with fastapi --with httpx pytest")
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    server = load("server")
-    api = TestClient(server.create_app(server.MockModel))
-    while api.get("/health").json()["status"] == "loading":
-        pass
-    statuses = []
-
-    def predict(task, frames):
-        response = api.post("/predict", json={"task": task, "frames": frames})
-        statuses.append(response.status_code)
-        if len(statuses) == 3:
-            raise OSError("stop after two plans")
-        return response.json()
-
-    robot = Robot()
-    fast(robot, predict, execute=True).run()
-    assert statuses == [200, 200, 200]  # also the eight-frame request with real commands is accepted
-    assert robot.sent == [[0.0, 0.0, 0.0, 0.0, 0.0, 50.0]] * 64  # the mock repeats the state
 
 
 def test_encode_image_no_resize_preserves_native_aspect_and_rgb():
     green = np.zeros((480, 640, 3), dtype=np.uint8)
     green[..., 1] = 255
-    jpeg = np.frombuffer(base64.b64decode(client.encode_image(green, resize=False)), dtype=np.uint8)
+    jpeg = np.frombuffer(base64.b64decode(payload.encode_image(green, resize=False)), dtype=np.uint8)
     decoded = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)[..., ::-1]
     assert decoded.shape == (480, 640, 3)
     assert decoded[..., 1].mean() > 240 and decoded[..., 0].mean() < 15
@@ -434,25 +402,29 @@ def test_client_custom_history_and_plan_steps():
 
 def test_resolve_policy_settings_auto_negotiates_and_respects_overrides():
     pi05_health = {"status": "ready", "policy_type": "pi05", "n_obs_steps": 1, "n_action_steps": 20}
-    assert client.resolve_policy_settings(pi05_health, history=None, plan_steps=None, resize_images=None) == (
+    assert negotiation.resolve_policy_settings(
+        pi05_health, history=None, plan_steps=None, resize_images=None
+    ) == (
         1,
         20,
         False,
     )
 
     flux_health = {"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32}
-    assert client.resolve_policy_settings(flux_health, history=None, plan_steps=None, resize_images=None) == (
+    assert negotiation.resolve_policy_settings(
+        flux_health, history=None, plan_steps=None, resize_images=None
+    ) == (
         8,
         32,
         True,
     )
 
-    assert client.resolve_policy_settings(None, history=None, plan_steps=None, resize_images=None) == (
+    assert negotiation.resolve_policy_settings(None, history=None, plan_steps=None, resize_images=None) == (
         8,
         32,
         True,
     )
-    assert client.resolve_policy_settings(pi05_health, history=4, plan_steps=16, resize_images=True) == (
+    assert negotiation.resolve_policy_settings(pi05_health, history=4, plan_steps=16, resize_images=True) == (
         4,
         16,
         True,
@@ -485,8 +457,8 @@ def test_http_predict_and_require_ready_send_bearer_token(monkeypatch):
             {"status": "ready", "policy_type": "flux3", "n_obs_steps": 8, "n_action_steps": 32}
         )
 
-    monkeypatch.setattr(client.urllib.request, "urlopen", fake_urlopen)
-    health = client.require_ready("https://demo.modal.run", 10.0, auth_token="secret123")
+    monkeypatch.setattr(transport.urllib.request, "urlopen", fake_urlopen)
+    health = transport.require_ready("https://demo.modal.run", 10.0, auth_token="secret123")
     assert health["status"] == "ready"
     assert seen[0][1].get("Authorization") == "Bearer secret123"
 
@@ -513,7 +485,7 @@ def test_http_predict_and_require_ready_send_bearer_token(monkeypatch):
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     try:
-        predict = client.http_predict(f"http://127.0.0.1:{srv.server_port}", 5.0, auth_token="secret123")
+        predict = transport.http_predict(f"http://127.0.0.1:{srv.server_port}", 5.0, auth_token="secret123")
         try:
             out = predict("move block", [{"image_scene": "a", "image_wrist": "b", "state": [0.0] * 6}])
             assert len(out["commands"]) == 32
@@ -564,10 +536,10 @@ def test_cli_auto_negotiates_from_health_and_uses_env_auth_token(monkeypatch, tm
             str(tmp_path / "client.jsonl"),
         ],
     )
-    monkeypatch.setattr(client, "probe_health", fake_probe)
-    monkeypatch.setattr(client, "http_predict", fake_http_predict)
-    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
-    client.main()
+    monkeypatch.setattr(cli, "probe_health", fake_probe)
+    monkeypatch.setattr(cli, "http_predict", fake_http_predict)
+    monkeypatch.setattr(loop, "precise_sleep", lambda _: None)
+    cli.main()
 
     assert captured["probe"] == ("https://demo.modal.run", 180.0, "env-token-42")
     assert captured["predict"] == ("https://demo.modal.run", 30.0, "env-token-42")
@@ -587,7 +559,7 @@ def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path)
     secret = "super-secret-token-xyz"
     monkeypatch.setenv("NEXARM_API_TOKEN", secret)
     monkeypatch.setattr(
-        client,
+        cli,
         "probe_health",
         lambda url, timeout, **kw: {
             "status": "ready",
@@ -603,13 +575,13 @@ def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path)
         },
     )
     monkeypatch.setattr(
-        client,
+        cli,
         "http_predict",
         lambda url, timeout, **kw: (
             lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}
         ),
     )
-    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+    monkeypatch.setattr(loop, "precise_sleep", lambda _: None)
     log_path = tmp_path / "header.jsonl"
     monkeypatch.setattr(
         sys,
@@ -638,7 +610,7 @@ def test_run_header_sanitizes_url_and_excludes_auth_token(monkeypatch, tmp_path)
             str(log_path),
         ],
     )
-    client.main()
+    cli.main()
     raw = log_path.read_text(encoding="utf-8")
     assert secret not in raw
     assert "auth_token" not in raw
@@ -686,7 +658,7 @@ def test_prefetch_overlaps_inference_skips_stale_steps_and_avoids_backward_jump(
             "seconds": 0.06,
         }
 
-    runner = client.Client(
+    runner = loop.Client(
         robot,
         smooth_predict,
         "pick up pawn",
@@ -714,9 +686,9 @@ def test_prefetch_overlaps_inference_skips_stale_steps_and_avoids_backward_jump(
 def test_prefetch_validation_and_jump_guard_still_blocks_bad_sliced_plan():
     robot = Robot()
     with pytest.raises(ValueError, match="prefetch_steps"):
-        client.Client(robot, plan_towards(0), "x", plan_steps=15, prefetch_steps=15)
+        loop.Client(robot, plan_towards(0), "x", plan_steps=15, prefetch_steps=15)
     with pytest.raises(ValueError, match="prefetch_steps"):
-        client.Client(robot, plan_towards(0), "x", plan_steps=15, prefetch_steps=-1)
+        loop.Client(robot, plan_towards(0), "x", plan_steps=15, prefetch_steps=-1)
 
     call_n = 0
 
@@ -730,7 +702,7 @@ def test_prefetch_validation_and_jump_guard_still_blocks_bad_sliced_plan():
         cmds[7][0] = 40.0
         return {"commands": cmds}
 
-    reason = client.Client(
+    reason = loop.Client(
         robot,
         bad_second_plan,
         "x",
@@ -753,9 +725,9 @@ def test_wait_stable_state_discards_stale_first_read():
             nonlocal reads
             reads += 1
             pan = -56.7 if reads == 1 else -15.0
-            return dict(zip(client.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+            return dict(zip(robots.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
 
-    settled = client.wait_stable_state(FlakyStartupRobot(), arm_jump=15.0, gripper_jump=30.0, delay_s=0.0)
+    settled = robots.wait_stable_state(FlakyStartupRobot(), arm_jump=15.0, gripper_jump=30.0, delay_s=0.0)
     assert reads == 3
     assert settled == [-15.0, 0.0, 0.0, 0.0, 0.0, 50.0]
 
@@ -767,10 +739,10 @@ def test_wait_stable_state_raises_when_moving_and_succeeds_after_settling():
         def get_observation(self):
             nonlocal step
             step += 1
-            return dict(zip(client.KEYS, [step * 10.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+            return dict(zip(robots.KEYS, [step * 10.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
 
     with pytest.raises(RuntimeError, match="arm did not stabilize"):
-        client.wait_stable_state(
+        robots.wait_stable_state(
             MovingRobot(), arm_jump=2.0, gripper_jump=5.0, timeout_s=0.5, delay_s=0.0, max_reads=5
         )
 
@@ -781,9 +753,9 @@ def test_wait_stable_state_raises_when_moving_and_succeeds_after_settling():
             nonlocal reads
             reads += 1
             pan = reads * 10.0 if reads <= 3 else 30.0
-            return dict(zip(client.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+            return dict(zip(robots.KEYS, [pan, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
 
-    settled = client.wait_stable_state(
+    settled = robots.wait_stable_state(
         SettlingRobot(), arm_jump=2.0, gripper_jump=5.0, timeout_s=1.0, delay_s=0.0
     )
     assert reads == 4
@@ -805,7 +777,7 @@ def test_main_exits_1_and_logs_startup_unstable_without_calling_predict(monkeypa
         def get_observation(self):
             nonlocal read_n
             read_n += 1
-            return dict(zip(client.KEYS, [read_n * 25.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
+            return dict(zip(robots.KEYS, [read_n * 25.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True))
 
     def fake_http_predict(url, timeout, **kw):
         def _fn(task, frames):
@@ -816,12 +788,12 @@ def test_main_exits_1_and_logs_startup_unstable_without_calling_predict(monkeypa
 
     log_path = tmp_path / "unstable.jsonl"
     monkeypatch.setattr(
-        client,
+        cli,
         "require_ready",
         lambda url, timeout, **kw: {"status": "ready", "n_obs_steps": 8, "n_action_steps": 32},
     )
-    monkeypatch.setattr(client, "load_follower", lambda path: UnstableRobot())
-    monkeypatch.setattr(client, "http_predict", fake_http_predict)
+    monkeypatch.setattr(cli, "load_follower", lambda path: UnstableRobot())
+    monkeypatch.setattr(cli, "http_predict", fake_http_predict)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -840,7 +812,7 @@ def test_main_exits_1_and_logs_startup_unstable_without_calling_predict(monkeypa
         ],
     )
     with pytest.raises(SystemExit) as exc_info:
-        client.main()
+        cli.main()
     assert exc_info.value.code == 1
     assert predict_calls == []
     assert disconnected == [True]
@@ -853,7 +825,7 @@ def test_main_exits_1_and_logs_startup_unstable_without_calling_predict(monkeypa
 def test_blend_commands_ramps_smoothly_from_tail_to_new_plan():
     tail = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]] * 4
     cmds = [[10.0, -5.0, 0.0, 0.0, 0.0, 100.0] for _ in range(6)]
-    out = client.blend_commands(tail, cmds)
+    out = guards.blend_commands(tail, cmds)
     assert [c[0] for c in out] == pytest.approx([2.0, 4.0, 6.0, 8.0, 10.0, 10.0])
     assert [c[1] for c in out] == pytest.approx([-1.0, -2.0, -3.0, -4.0, -5.0, -5.0])
     assert [c[5] for c in out] == pytest.approx([20.0, 40.0, 60.0, 80.0, 100.0, 100.0])
@@ -878,7 +850,7 @@ def test_prefetch_with_blend_steps_prevents_seam_jump_and_preserves_steady_state
         return _predict
 
     # Without blend_steps, fast motion across skip=6 creates a -18 deg jump at seam -> rejected!
-    rejected = client.Client(
+    rejected = loop.Client(
         Robot(),
         lagged_predict_factory(),
         "fast",
@@ -895,7 +867,7 @@ def test_prefetch_with_blend_steps_prevents_seam_jump_and_preserves_steady_state
 
     # With blend_steps=4, the 4 overlapping tail ticks ramp smoothly into the new chunk!
     robot = Robot()
-    reason = client.Client(
+    reason = loop.Client(
         robot,
         lagged_predict_factory(),
         "fast",
@@ -915,25 +887,25 @@ def test_prefetch_with_blend_steps_prevents_seam_jump_and_preserves_steady_state
 
 
 def test_resolve_image_indices():
-    assert client.resolve_image_indices({"image_indices": [7, 0, 7]}, 8) == [0, 7]
-    assert client.resolve_image_indices({"history_snapshots": 2}, 8) == [0, 7]
-    assert client.resolve_image_indices({"history_snapshots": 1}, 8) == [7]
-    assert client.resolve_image_indices({"image_indices": [99]}, 8) is None
-    assert client.resolve_image_indices(None, 8) is None
+    assert negotiation.resolve_image_indices({"image_indices": [7, 0, 7]}, 8) == [0, 7]
+    assert negotiation.resolve_image_indices({"history_snapshots": 2}, 8) == [0, 7]
+    assert negotiation.resolve_image_indices({"history_snapshots": 1}, 8) == [7]
+    assert negotiation.resolve_image_indices({"image_indices": [99]}, 8) is None
+    assert negotiation.resolve_image_indices(None, 8) is None
 
 
 def test_reduce_payload_encodes_only_snapshots_lazily_and_keeps_all_states(monkeypatch):
     encode_calls = []
-    real_encode = client.encode_image
+    real_encode = payload.encode_image
 
     def counting_encode(rgb, quality=90, *, resize=True):
         encode_calls.append(int(rgb[0, 0, 0]))
         return real_encode(rgb, quality, resize=resize)
 
-    monkeypatch.setattr(client, "encode_image", counting_encode)
+    monkeypatch.setattr(loop, "encode_image", counting_encode)
 
     robot = Robot()
-    runner = client.Client(
+    runner = loop.Client(
         robot,
         plan_towards(0),
         "test",
@@ -970,14 +942,12 @@ def test_reduce_payload_encodes_only_snapshots_lazily_and_keeps_all_states(monke
     assert len(encode_calls) == 4
 
     # Payload is dramatically smaller than full 8-frame encoding.
-    full_runner = client.Client(
-        robot, plan_towards(0), "test", history=8, plan_steps=32, reduce_payload=False
-    )
+    full_runner = loop.Client(robot, plan_towards(0), "test", history=8, plan_steps=32, reduce_payload=False)
     full_runner.frames = runner.frames
     encoded_full = full_runner._build_request_frames(list(full_runner.frames))
     assert all("image_scene" in f and "image_wrist" in f for f in encoded_full)
-    full_size = len(client.encode_request_body("test", encoded_full))
-    reduced_size = len(client.encode_request_body("test", encoded_8))
+    full_size = len(payload.encode_request_body("test", encoded_full))
+    reduced_size = len(payload.encode_request_body("test", encoded_8))
     assert reduced_size < full_size * 0.4
 
 
@@ -1040,7 +1010,7 @@ def test_http_predict_keep_alive_reconnect_timeout_and_http_error():
     frame = [{"image_scene": "a", "image_wrist": "b", "state": [0.0] * 6}]
     try:
         # 1) 4 sequential calls reuse exactly 1 TCP connection.
-        predict = client.http_predict(f"http://127.0.0.1:{srv.server_port}", timeout=0.15)
+        predict = transport.http_predict(f"http://127.0.0.1:{srv.server_port}", timeout=0.15)
         try:
             for _ in range(4):
                 predict("t", frame)
@@ -1079,15 +1049,15 @@ def test_http_predict_keep_alive_reconnect_timeout_and_http_error():
 def test_inference_yamls_match_record_camera_settings():
     import yaml
 
-    root = Path(__file__).resolve().parents[1]
+    root = REPO
     fields = ("index_or_path", "width", "height", "fps", "fourcc")
-    record = yaml.safe_load((root / "examples/nexarm/record.yaml").read_text(encoding="utf-8"))
+    record = yaml.safe_load((root / "configs/record.yaml").read_text(encoding="utf-8"))
     ref_cams = record["robot"]["cameras"]
     assert set(ref_cams) >= {"scene", "wrist"}
 
     candidates = [
-        root / "examples/nexarm/inference.yaml",
-        root / "examples/nexarm/inference_f3a_live.yaml",
+        root / "configs/inference.yaml",
+        root / "configs/inference_f3a_live.yaml",
     ]
     optional = root / "outputs/lab13/inference_act_lab13.yaml"
     if optional.is_file():
@@ -1108,11 +1078,11 @@ def test_inference_yamls_match_record_camera_settings():
 def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monkeypatch, tmp_path):
     mapping_path = tmp_path / "map.json"
     mapping_path.write_text("{}", encoding="utf-8")
-    mapping_digest = client.mapping_sha256(mapping_path)
-    monkeypatch.setattr(client, "EVAL_PRESET_MAPPING", mapping_path)
-    monkeypatch.setattr(client, "load_so101_mapping", lambda path, **kw: None)
+    mapping_digest = mappings.mapping_sha256(mapping_path)
+    monkeypatch.setattr(cli, "EVAL_PRESET_MAPPING", mapping_path)
+    monkeypatch.setattr(cli, "load_so101_mapping", lambda path, **kw: None)
     monkeypatch.setattr(
-        client,
+        cli,
         "probe_health",
         lambda url, timeout, **kw: {
             "status": "ready",
@@ -1124,13 +1094,13 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
         },
     )
     monkeypatch.setattr(
-        client,
+        cli,
         "http_predict",
         lambda url, timeout, **kw: (
             lambda task, frames: {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}
         ),
     )
-    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+    monkeypatch.setattr(loop, "precise_sleep", lambda _: None)
 
     # 1) Happy path: locks preset values and logs eval_preset=True.
     log_path = tmp_path / "preset.jsonl"
@@ -1149,7 +1119,7 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
             str(log_path),
         ],
     )
-    client.main()
+    cli.main()
     header = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
     assert header["eval_preset"] is True
     assert header["cli"]["prefetch_steps"] == 0
@@ -1166,7 +1136,7 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
         ["client.py", "--eval-preset", "--prefetch-steps", "4", "--task", "t", "--fake-robot"],
     )
     with pytest.raises(SystemExit) as exc_info:
-        client.main()
+        cli.main()
     assert exc_info.value.code == 2
 
     # 3) Missing mapping rejected.
@@ -1177,10 +1147,10 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
         ["client.py", "--eval-preset", "--so101-mapping", str(missing), "--task", "t", "--fake-robot"],
     )
     with pytest.raises(SystemExit) as exc_info:
-        client.main()
+        cli.main()
     assert exc_info.value.code == 2
 
-    # 4) Without --fake-robot/--sim/--config, --eval-preset defaults to examples/nexarm/inference_f3a_live.yaml.
+    # 4) Without --fake-robot/--sim/--config, --eval-preset defaults to configs/inference_f3a_live.yaml.
     loaded_configs: list[Path] = []
 
     class DummyRobot:
@@ -1192,13 +1162,13 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
 
         def get_observation(self):
             return {
-                **dict(zip(client.KEYS, [0.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True)),
+                **dict(zip(robots.KEYS, [0.0, 0.0, 0.0, 0.0, 0.0, 50.0], strict=True)),
                 "scene": np.zeros((48, 64, 3), dtype=np.uint8),
                 "wrist": np.zeros((48, 64, 3), dtype=np.uint8),
             }
 
     monkeypatch.setattr(
-        client,
+        cli,
         "require_ready",
         lambda url, timeout, **kw: {
             "status": "ready",
@@ -1210,11 +1180,11 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
         },
     )
     monkeypatch.setattr(
-        client,
+        cli,
         "load_follower",
         lambda path: loaded_configs.append(path) or DummyRobot(),
     )
-    monkeypatch.setattr(client, "wait_stable_state", lambda *a, **kw: [0.0, 0.0, 0.0, 0.0, 0.0, 50.0])
+    monkeypatch.setattr(cli, "wait_stable_state", lambda *a, **kw: [0.0, 0.0, 0.0, 0.0, 0.0, 50.0])
     default_cfg_log = tmp_path / "preset_default_cfg.jsonl"
     monkeypatch.setattr(
         sys,
@@ -1230,10 +1200,10 @@ def test_eval_preset_locks_defaults_rejects_conflicts_and_requires_mapping(monke
             str(default_cfg_log),
         ],
     )
-    client.main()
-    assert loaded_configs == [Path("examples/nexarm/inference_f3a_live.yaml")]
+    cli.main()
+    assert loaded_configs == [Path("configs/inference_f3a_live.yaml")]
     default_header = json.loads(default_cfg_log.read_text(encoding="utf-8").splitlines()[0])
-    assert default_header["config_path"] == str(Path("examples/nexarm/inference_f3a_live.yaml"))
+    assert default_header["config_path"] == str(Path("configs/inference_f3a_live.yaml"))
     assert default_header["cli"]["so101_mapping_sha256"] == mapping_digest
 
 
@@ -1242,18 +1212,20 @@ def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatc
     v2_map = tmp_path / "v2.json"
     v1_map.write_text('{"gripper":{"k":1.0}}\n', encoding="utf-8")
     v2_map.write_text('{"gripper":{"k":0.4}}\n', encoding="utf-8")
-    d1 = client.mapping_sha256(v1_map)
-    d2 = client.mapping_sha256(v2_map)
+    d1 = mappings.mapping_sha256(v1_map)
+    d2 = mappings.mapping_sha256(v2_map)
     assert d1 != d2
 
     # Unit checks for helper.
-    assert client.verify_mapping_compatibility({"so101_mapping_sha256": d2}, v2_map, eval_preset=True) == d2
+    assert (
+        negotiation.verify_mapping_compatibility({"so101_mapping_sha256": d2}, v2_map, eval_preset=True) == d2
+    )
     with pytest.raises(ValueError, match="mismatch"):
-        client.verify_mapping_compatibility({"so101_mapping_sha256": d1}, v2_map, eval_preset=False)
+        negotiation.verify_mapping_compatibility({"so101_mapping_sha256": d1}, v2_map, eval_preset=False)
     with pytest.raises(ValueError, match="no --so101-mapping"):
-        client.verify_mapping_compatibility({"so101_mapping_sha256": d1}, None, eval_preset=False)
+        negotiation.verify_mapping_compatibility({"so101_mapping_sha256": d1}, None, eval_preset=False)
     with pytest.raises(ValueError, match="so101_mapping_sha256"):
-        client.verify_mapping_compatibility({"status": "ready"}, v2_map, eval_preset=True)
+        negotiation.verify_mapping_compatibility({"status": "ready"}, v2_map, eval_preset=True)
 
     # CLI check: mismatch aborts with Exit 1 BEFORE robot.connect() / predict().
     connected = []
@@ -1266,10 +1238,10 @@ def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatc
         def disconnect(self):
             pass
 
-    monkeypatch.setattr(client, "load_follower", lambda path: GuardRobot())
-    monkeypatch.setattr(client, "load_so101_mapping", lambda path, **kw: None)
+    monkeypatch.setattr(cli, "load_follower", lambda path: GuardRobot())
+    monkeypatch.setattr(cli, "load_so101_mapping", lambda path, **kw: None)
     monkeypatch.setattr(
-        client,
+        cli,
         "require_ready",
         lambda url, timeout, **kw: {
             "status": "ready",
@@ -1280,7 +1252,7 @@ def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatc
         },
     )
     monkeypatch.setattr(
-        client,
+        cli,
         "http_predict",
         lambda url, timeout, **kw: lambda task, frames: predict_calls.append(1),
     )
@@ -1292,13 +1264,13 @@ def test_mapping_sha256_guard_match_mismatch_and_eval_preset_required(monkeypatc
             "--task",
             "pick",
             "--config",
-            "examples/nexarm/inference_f3a_live.yaml",
+            "configs/inference_f3a_live.yaml",
             "--so101-mapping",
             str(v2_map),
         ],
     )
     with pytest.raises(SystemExit) as exc_info:
-        client.main()
+        cli.main()
     assert exc_info.value.code == 1
     assert connected == []
     assert predict_calls == []
@@ -1366,12 +1338,12 @@ def test_command_anchored_guard_still_rejects_real_problems(tmp_path):
 def test_anchor_guard_is_inactive_in_dry_run_and_for_pi05_by_default():
     reason = fast(LaggingRobot(lag=20.0), anchored_plan, anchor_guard=True).run(max_plans=2)
     assert reason == "plan limit reached"  # dry-run never sends, so the legacy state guard applies
-    assert client.resolve_anchor_guard("auto", {"policy_type": "flux3"}) is True
-    assert client.resolve_anchor_guard("auto", {"policy_type": "pi05"}) is False
-    assert client.resolve_anchor_guard("auto", None) is False
-    assert client.resolve_anchor_guard("on", {"policy_type": "pi05"}) is True
-    assert client.resolve_anchor_guard("off", {"policy_type": "flux3"}) is False
-    assert client.Client(Robot(), anchored_plan, "t").anchor_guard is False
+    assert negotiation.resolve_anchor_guard("auto", {"policy_type": "flux3"}) is True
+    assert negotiation.resolve_anchor_guard("auto", {"policy_type": "pi05"}) is False
+    assert negotiation.resolve_anchor_guard("auto", None) is False
+    assert negotiation.resolve_anchor_guard("on", {"policy_type": "pi05"}) is True
+    assert negotiation.resolve_anchor_guard("off", {"policy_type": "flux3"}) is False
+    assert loop.Client(Robot(), anchored_plan, "t").anchor_guard is False
 
 
 @pytest.mark.parametrize(("policy_type", "expected"), [("flux3", True), ("pi05", False)])
@@ -1379,20 +1351,20 @@ def test_cli_enables_anchor_guard_only_for_flux3(monkeypatch, tmp_path, policy_t
     health = {"status": "ready", "model": "m", "policy_type": policy_type}
     health.update(n_obs_steps=1, n_action_steps=32)
     seen = {}
-    real_client = client.Client
+    real_client = loop.Client
 
     def spy(*args, **kwargs):
         seen["anchor_guard"] = kwargs["anchor_guard"]
         return real_client(*args, **kwargs)
 
-    monkeypatch.setattr(client, "probe_health", lambda url, timeout, **kw: health)
-    monkeypatch.setattr(client, "http_predict", lambda url, timeout, **kw: anchored_plan)
-    monkeypatch.setattr(client, "Client", spy)
-    monkeypatch.setattr(client, "precise_sleep", lambda _: None)
+    monkeypatch.setattr(cli, "probe_health", lambda url, timeout, **kw: health)
+    monkeypatch.setattr(cli, "http_predict", lambda url, timeout, **kw: anchored_plan)
+    monkeypatch.setattr(cli, "Client", spy)
+    monkeypatch.setattr(loop, "precise_sleep", lambda _: None)
     log = tmp_path / "client.jsonl"
     argv = ["client.py", "--task", "t", "--fake-robot", "--max-plans", "1", "--log", str(log)]
     monkeypatch.setattr(sys, "argv", argv)
-    client.main()
+    cli.main()
     assert seen["anchor_guard"] is expected
     header = json.loads(log.read_text().splitlines()[0])
     assert header["cli"]["anchor_guard"] is expected and header["cli"]["anchor_state_arm_limit"] == 35.0
