@@ -5,10 +5,11 @@ from lerobot.cameras import make_cameras_from_configs
 from lerobot.lerobot_types import RobotAction, RobotObservation
 from lerobot.robots import Robot
 
+from nexarm_contract.so101_mapping import SO101Mapping, load_so101_mapping
+
 from .bus import JOINT_NAMES
 from .calibration import CalibrationError, CalibrationMixin, JointNormalizer
 from .config_nexarm import NexArmFollowerConfig
-from .so101_mapping import SO101Mapping, load_so101_mapping
 from .validated_bus import ValidatedNexArmMotorsBus
 
 logger = logging.getLogger(__name__)

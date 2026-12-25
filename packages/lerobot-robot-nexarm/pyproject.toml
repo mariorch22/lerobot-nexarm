@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# LeRobot's plugin discovery needs exactly this distribution name at the pinned commit.
+name = "lerobot_robot_nexarm"
+version = "0.1.0"
+description = "Standalone NexArm leader/follower plugin for pinned upstream LeRobot"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    "lerobot[core_scripts] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035",
+    "pyserial>=3.5,<4",
+]
+
+[project.optional-dependencies]
+# For the GPU server: upstream FLUX 3 Action at the same commit. The plugin itself never loads a model.
+cloud = [
+    "lerobot[flux3] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035",
+]
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
