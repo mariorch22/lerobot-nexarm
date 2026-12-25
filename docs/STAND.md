@@ -122,7 +122,7 @@ Folder `C:\Users\mario\robot\lerobot-20261114T070646Z-1-001`: four datasets with
 
 ### Simulated arm in MuJoCo (2026-11-14)
 
-`nexarm_client/sim.py` replaces the arm in the client with a MuJoCo model (`--sim`). The model
+The client replaces the arm with a MuJoCo model (`--sim`, today `nexarm_sim.robot` from the `nexarm-sim` package). The model
 comes from `github.com/khanhthanhdev/lerobot-nexarm` and lies uncommitted in
 `third_party/`.
 

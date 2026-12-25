@@ -13,7 +13,7 @@ Source comparison, decisions and limits are in [PORTING_NOTES.md](PORTING_NOTES.
 
 ## Repository layout
 
-The repo is a uv workspace with five packages and one lock file. Arrows point to what
+The repo is a uv workspace with eight packages and one lock file. Arrows point to what
 a package may import; `tests/test_architecture.py` enforces it.
 
 | Package | Import name | What it holds | Depends on |
@@ -23,10 +23,20 @@ a package may import; `tests/test_architecture.py` enforces it.
 | `packages/nexarm-client` | `nexarm_client` | laptop runtime: policy client loop, replay eval, raw teleop, diagnostics | contract, plugin |
 | `packages/nexarm-server` | `nexarm_server` | GPU inference server for FLUX 3 Action and Pi0.5 | contract |
 | `packages/nexarm-train` | `nexarm_train` | LoRA recipes, vast.ai/Colab/Modal backends, Lab13, dataset builders | contract (+ ships the server) |
+| `packages/nexarm-sim` | `nexarm_sim` | calibrated MuJoCo twin: robot, cameras, lighting, chess scene, sim-vs-real validation | contract, plugin |
+| `packages/nexarm-vision` | `nexarm_vision` | Queens Kiss king detection: board-camera geometry, Multi48 net, capture tools | contract, sim |
+| `packages/nexarm-rl` | `nexarm_rl` | pawn-move and Queens Kiss RL (residual SAC, BC, phase 2), RL policy serving | sim, vision, client, server |
 
 Everything else is not Python: `configs/` (LeRobot CLI configs), `deploy/uni/` (Slurm
-scripts for the Uni server), `docs/` and repo-level tests in `tests/`. Commands below
+scripts for the Uni server), `deploy/sztu/` (RL and vision jobs on the SZTU cluster), `docs/` and
+repo-level tests in `tests/`. Commands below
 run from the repo root, because configs and outputs use paths relative to it.
+
+`nexarm-sim`, `nexarm-vision` and `nexarm-rl` are ported from Marius Keck's
+[BlackForestLabFluxAction3](https://github.com/marius788/BlackForestLabFluxAction3). The MuJoCo
+simulation needs the arm model in `third_party/khanhthanhdev-lerobot-nexarm` (not committed); trained
+RL and vision weights are not in git either (`policies/` or `NEXARM_POLICY_DIR`). Details are in the
+package READMEs.
 
 ## Installation on Windows with uv and Python 3.12
 

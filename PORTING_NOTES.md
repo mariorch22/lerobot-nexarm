@@ -1976,7 +1976,7 @@ this table maps them to the new locations.
 | `calib/nexarm_measurements.json`, `calib/so101_ref/` | `docs/calibration/` |
 | `cloud/client.py` | `nexarm_client/` (`cli`, `loop`, `guards`, `negotiation`, `payload`, `transport`, `robots`, `run_log`) |
 | `cloud/server.py` | `nexarm_server/` (`python -m nexarm_server`, script `nexarm-server`) |
-| `cloud/replay_eval.py`, `cloud/sim.py` | `nexarm_client/replay_eval.py`, `nexarm_client/sim.py` |
+| `cloud/replay_eval.py`, `cloud/sim.py` | `nexarm_client/replay_eval.py`, `nexarm_client/sim.py` (replaced in section 25 by `nexarm_sim.robot`) |
 | `cloud/lora_common.py` | `nexarm_train/recipes.py` |
 | `cloud/deploy.py`, `colab.py`, `modal_train.py`, `modal_serve.py` | `nexarm_train/backends/vast.py`, `colab.py`, `modal_train.py`, `modal_serve.py` |
 | `cloud/lab13.py`, `cloud/setup_remote.sh` | `nexarm_train/lab13.py`, `nexarm_train/setup_remote.sh` |
@@ -1999,3 +1999,46 @@ Slurm scripts now ship `nexarm_contract` + `nexarm_server` as packages and start
 `cloud/server.py` on the Uni server keeps working until `packages/` is copied there
 (see the header of `deploy/uni/serve_*.slurm`). `tests/test_architecture.py` enforces the
 allowed imports between the packages.
+
+## 25. Simulation, vision and RL from BlackForestLabFluxAction3 (2026-12-26)
+
+Marius Keck's `nexarm-f3a` code (github.com/marius788/BlackForestLabFluxAction3) is ported into three
+new workspace packages. Every ported module names its source path in a header line.
+
+| Package | Content | Was |
+|---|---|---|
+| `nexarm-sim` | `robot`, `camera`, `lighting`, `physics`, `scene`, `metrics`, `record`, `build_scene`, `validation/*`; assets: chess XMLs, camera profiles, V3 measurements | `cloud/sim*.py`, `cloud/camera_stats.py`, `sim_v3/`, `Schach/`, the sim audit tools |
+| `nexarm-vision` | king detection (`data`, `models`, `geometry`, `inference`, `train`, `evaluate`, `yolo`, ...), `scene_probe`, the pure half of `king_measure`, capture and calibration tools | `vision/`, `tools/qk_*` |
+| `nexarm-rl` | `common`, `agents`, `replay`; `pawn/*` (pawn-move env, residual SAC, BC, runtime); `qk/*` (Queens Kiss env, expert, residual and phase-2 training, pipeline, vision glue, tools); `serve/*` | `rl/`, `vision/{synthetic,handover,pipeline_demo,live_trials}.py`, RL parts of `cloud/server.py` |
+
+Decisions:
+
+- **Cycles broken.** SRC had vision ↔ rl and sim → client. `vision/synthetic`, `handover`,
+  `pipeline_demo`, `live_trials` and the FK/measure half of `tools/qk_king_measure.py` moved into
+  `nexarm_rl.qk`; `cloud/sim_web.py` moved into `nexarm_client.sim_web`.
+- **Server stays RL-free.** `nexarm_server.create_app` got three optional hooks (`warmup`,
+  `extra_health`, `extra_routes`). Without them the server behaves as before (tested); core /health keys
+  always win over extension keys. `python -m nexarm_rl.serve --rl-policy/--qk-policy` builds the old
+  RL/QK server and `/qk/live` on top of it.
+- **`--sim` changed.** `nexarm_client/sim.py` was an older copy of SRC `cloud/sim.py`; it is replaced by
+  `nexarm_sim.robot`, with SRC's calibrated SIGN/OFFSET/START values and camera look.
+- **`guards.check_plan`** (full-plan step and span check from SRC `cloud/client.py`) is added to the
+  client unchanged; the existing guards are untouched.
+- **Repo paths.** SRC used absolute paths relative to `nexarm-f3a/`. Repo files (`configs/`,
+  `calibration/`, `third_party/`) now resolve against `nexarm_sim.paths.repo_root()` (env
+  `NEXARM_REPO_ROOT`, else the uv workspace root above the cwd), so the sim never silently loses the
+  follower calibration. `outputs/` stays cwd-relative. Weights: `policies/` or `NEXARM_POLICY_DIR`.
+- **Mapping.** SRC `config/so101_mapping.json` is field-for-field identical to our mapping `v1` (only
+  formatting, and therefore the SHA-256, differs). Marius' datasets and policies match `--so101-mapping v1`.
+- **Not ported:** `.pt` weights (71 MB), `simulation_data/` results, the `.cmd` launchers and `setup.ps1`,
+  `cloud/galaxy.py`, `make_joint_limits.py`, `review_run.py`, `tools/{align_setup, camera_exposure,
+  check_cameras, live_view, resume_info, show_raw, write_follower_calibration}.py`, `tests/test_cloud_integration.py`.
+  SRC's client features for the real-arm Queens Kiss run (`--joint-limits`, `--home`, chunk checks in the
+  loop, camera guard, run recording) are not in `nexarm_client` yet; `packages/nexarm-rl/docs/CLIENT_GAPS.md`
+  lists them. Until then, real-arm RL/QK runs need Marius' client.
+- **Known leftovers:** some tools (`pawn.make_demos`, `pawn.runtime --write-client-limits`,
+  `qk.check_replays`, `qk.tools.extract_tosses`) write into their package `assets/` folder like SRC wrote
+  into `rl/`; this works with the editable install only. About 150 ruff findings (mostly E501, B905) are
+  kept so the ported code stays identical to SRC.
+- **Verification:** 85 module pairs were AST-compared with SRC (docstrings and imports stripped); no
+  constant, threshold, reward, training default or task definition changed. All assets are byte-identical.
