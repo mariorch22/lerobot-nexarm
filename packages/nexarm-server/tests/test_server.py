@@ -317,3 +317,11 @@ def test_health_reports_so101_mapping_sha256_normalized_for_line_endings(tmp_pat
 
     api_none = TestClient(create_app(MockModel, eager=True))
     assert api_none.get("/health").json()["so101_mapping_sha256"] is None
+
+
+def test_extra_health_cannot_override_core_keys():
+    api = TestClient(
+        create_app(MockModel, eager=True, extra_health=lambda model: {"status": "fake", "extra_key": 1})
+    )
+    health = api.get("/health").json()
+    assert health["status"] == "ready" and health["extra_key"] == 1
