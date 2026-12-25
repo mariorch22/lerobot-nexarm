@@ -11,12 +11,9 @@ outputs/
 calibration/
 reference/flux3-so101/
 reference/vendor-firmware/
-cloud/.env
-cloud/.known_hosts
-cloud/.bad_vast_hosts.json
-cloud/.venv*/
-cloud/outputs/
-cloud/models/
-cloud/.env.*
-!cloud/.env.example
+# Local secrets and backend state (vast.ai known_hosts, machine blocklist).
+.env
+.env.*
+!.env.example
+.nexarm/
 third_party/

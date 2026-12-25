@@ -46,7 +46,7 @@ def test_example_uses_actual_pinned_cli_schema_without_hardware(name):
 
     # Exercise the real rollout schema with an actual lightweight policy CONFIG;
     # no model implementation, network, tensors or GPU initialization is needed.
-    path = ROOT / "examples" / "nexarm" / f"{name}.yaml"
+    path = ROOT / "configs" / f"{name}.yaml"
     with patch("serial.Serial", side_effect=AssertionError("Hardware access forbidden")):
         if name == "inference":
             with (
@@ -74,7 +74,7 @@ def test_camera_free_example_and_actual_port_overrides():
     with patch("serial.Serial", side_effect=AssertionError("Hardware access forbidden")):
         config = draccus.parse(
             TeleoperateConfig,
-            config_path=ROOT / "examples" / "nexarm" / "teleoperate_no_cameras.yaml",
+            config_path=ROOT / "configs" / "teleoperate_no_cameras.yaml",
             args=["--robot.port=COM13", "--teleop.port=COM14"],
         )
     assert config.robot.cameras == {}

@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
-import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from nexarm_contract import so101_mapping
+from nexarm_contract.mappings import MAPPINGS
+from nexarm_contract.wire import PLAN_STEPS
+
 ROOT = Path(__file__).resolve().parents[1]
-CALIB_MAPPING = ROOT / "calib" / "nexarm_to_so101.json"
+CALIB_MAPPING = MAPPINGS["v1"]
 CALIB_FOLLOWER = ROOT / "calibration" / "follower" / "follower.json"
-TOOLS_CONVERTER = ROOT / "tools" / "convert_dataset_to_so101.py"
 EXPECTED_JOINTS = (
     "shoulder_pan",
     "shoulder_lift",
@@ -33,18 +35,7 @@ SAMPLE_FOLLOWER_CALIBRATION = {
 }
 
 
-def _load_module(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-mapping_mod = _load_module(
-    "so101_mapping_standalone", ROOT / "src" / "lerobot_robot_nexarm" / "so101_mapping.py"
-)
+mapping_mod = so101_mapping
 
 
 def test_final_mapping_json_matches_follower_calibration():
@@ -126,7 +117,11 @@ def test_inverse_clamping_and_validation():
 def test_client_runtime_mapping_round_trip():
     pytest.importorskip("cv2")
     pytest.importorskip("lerobot")
-    client_mod = _load_module("cloud_client_runtime_test", ROOT / "cloud" / "client.py")
+    from nexarm_client import loop, robots
+
+    client_mod = SimpleNamespace(
+        FakeRobot=robots.FakeRobot, KEYS=robots.KEYS, PLAN_STEPS=PLAN_STEPS, Client=loop.Client
+    )
 
     cal_path = CALIB_FOLLOWER if CALIB_FOLLOWER.is_file() else None
     mapping = mapping_mod.load_so101_mapping(CALIB_MAPPING, calibration_path=cal_path)
@@ -261,7 +256,7 @@ def test_nexarm_follower_runtime_mapping(tmp_path):
 def test_dataset_converter_preserves_raw_and_recomputes_stats(tmp_path):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
-    conv = _load_module("convert_dataset_to_so101", TOOLS_CONVERTER)
+    from nexarm_train.data import convert_so101 as conv
 
     src = tmp_path / "raw_ds"
     dst = tmp_path / "so101_ds"
@@ -388,8 +383,8 @@ def test_local_nexarm_chess_v2_so101_matches_step4():
 
 
 def test_so101_mapping_v2_only_scales_gripper_and_keeps_arm_joints_identical():
-    v1_path = ROOT / "calib" / "nexarm_to_so101.json"
-    v2_path = ROOT / "calib" / "nexarm_to_so101_v2.json"
+    v1_path = MAPPINGS["v1"]
+    v2_path = MAPPINGS["v2"]
     v1_data = json.loads(v1_path.read_text(encoding="utf-8"))
     v2_data = json.loads(v2_path.read_text(encoding="utf-8"))
 

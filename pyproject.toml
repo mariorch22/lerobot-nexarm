@@ -1,41 +1,51 @@
-[build-system]
-requires = ["setuptools>=77,<85"]
-build-backend = "setuptools.build_meta"
+# uv workspace root (virtual: it has no code of its own). One lock file for all packages.
+#
+#   nexarm-contract        joint names, NexArm <-> SO-101 mapping, wire format (stdlib only)
+#   lerobot_robot_nexarm   LeRobot plugin: motor bus, follower, leader        -> contract
+#   nexarm-client          laptop runtime: policy client loop and tools        -> contract, driver
+#   nexarm-server          GPU inference server (FLUX 3 Action, Pi0.5)         -> contract
+#   nexarm-train           LoRA recipes, cloud backends, dataset tools         -> contract (+ ships server)
+#
+# `uv sync` installs every package for development and tests.
 
-[project]
-name = "lerobot_robot_nexarm"
-version = "0.1.0"
-description = "Standalone NexArm leader/follower plugin for pinned upstream LeRobot"
-readme = "README.md"
-requires-python = ">=3.12"
-license = "Apache-2.0"
-dependencies = [
-    "lerobot[core_scripts] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035",
-    "pyserial>=3.5,<4",
-]
+[tool.uv.workspace]
+members = ["packages/*"]
 
-[project.optional-dependencies]
-cloud = [
-    "lerobot[flux3] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035",
-]
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+lerobot_robot_nexarm = { workspace = true }
+nexarm-client = { workspace = true }
+nexarm-server = { workspace = true }
+nexarm-train = { workspace = true }
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
-
-[tool.setuptools.packages.find]
-where = ["src"]
+dev = [
+    "nexarm-contract",
+    "lerobot_robot_nexarm",
+    "nexarm-client",
+    "nexarm-server",
+    "nexarm-train",
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+    "httpx>=0.27",
+    "pyyaml>=6",
+]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-ra"
+testpaths = ["packages", "tests"]
+addopts = "-ra --import-mode=importlib"
 
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+extend-exclude = ["third_party", "outputs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["nexarm_contract", "lerobot_robot_nexarm", "nexarm_client", "nexarm_server", "nexarm_train"]
+
 [tool.ruff.format]
 # Keep the manufacturer driver byte-for-byte identical to the reviewed source.
-exclude = ["src/lerobot_robot_nexarm/bus.py"]
+exclude = ["packages/lerobot-robot-nexarm/src/lerobot_robot_nexarm/bus.py"]
