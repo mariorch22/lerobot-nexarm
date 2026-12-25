@@ -22,8 +22,8 @@
 #
 # Requeue-safe: a requeued job starts again from checkpoints/last.
 #
-#   sbatch scripts/train_f3a_resume_ddp.slurm
-#   DP_WORLD=4 TARGET_STEPS=33170 sbatch --gres=gpu:l20:4 scripts/train_f3a_resume_ddp.slurm
+#   sbatch deploy/uni/train_f3a_resume_ddp.slurm
+#   DP_WORLD=4 TARGET_STEPS=33170 sbatch --gres=gpu:l20:4 deploy/uni/train_f3a_resume_ddp.slurm
 
 set -euo pipefail
 

@@ -45,12 +45,12 @@
 #
 # === Usage ===
 #   # 1) Smoke run (50 steps, logs VRAM and s/step):
-#   SMOKE=1 DATASET_REV=<40-char-sha> sbatch scripts/train_f3a_slurm.sh
+#   SMOKE=1 DATASET_REV=<40-char-sha> sbatch deploy/uni/train_f3a.slurm
 #   # Or locally inside an interactive GPU allocation:
-#   SMOKE=1 DATASET_REV=<40-char-sha> bash scripts/train_f3a_slurm.sh --smoke
+#   SMOKE=1 DATASET_REV=<40-char-sha> bash deploy/uni/train_f3a.slurm --smoke
 #
 #   # 2) Full run (requeue-safe; resumes automatically if checkpoints/last exists):
-#   DATASET_REV=<40-char-sha> sbatch scripts/train_f3a_slurm.sh
+#   DATASET_REV=<40-char-sha> sbatch deploy/uni/train_f3a.slurm
 
 set -euo pipefail
 
