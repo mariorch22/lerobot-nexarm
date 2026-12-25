@@ -2,7 +2,7 @@
 
 Run on a GPU machine with FLUX 3 Action weights (e.g. Uni-Server):
 
-    python scripts/verify_f3a_payload_parity.py \
+    python -m nexarm_server.verify_payload_parity \
         --policy-dir /data/raachmario/models/flux-3-action-so101 \
         --encoders-dir /data/raachmario/models/flux-3-action-base \
         --adapter /data/raachmario/adapters/queenskiss_clean108_step8500/pretrained_model
@@ -11,15 +11,10 @@ Run on a GPU machine with FLUX 3 Action weights (e.g. Uni-Server):
 import argparse
 import base64
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "cloud") not in sys.path:
-    sys.path.insert(0, str(ROOT / "cloud"))
 
 
 def _encode_jpeg_b64(rgb: np.ndarray, quality: int = 90) -> str:
@@ -59,10 +54,12 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    import server
     import torch
 
-    model = server.Flux3Model(
+    from nexarm_server.models import Flux3Model
+    from nexarm_server.schema import Frame, PredictRequest
+
+    model = Flux3Model(
         adapter=args.adapter,
         text_encoder_on_cpu=args.text_encoder_on_cpu,
         policy_dir=args.policy_dir,
@@ -89,8 +86,8 @@ def main() -> int:
     reduced_bytes = len(json.dumps({"task": args.task, "frames": reduced_dicts}).encode())
     reduction_pct = (1.0 - reduced_bytes / full_bytes) * 100.0 if full_bytes else 0.0
 
-    full_req = server.PredictRequest(task=args.task, frames=[server.Frame(**f) for f in full_dicts])
-    reduced_req = server.PredictRequest(task=args.task, frames=[server.Frame(**f) for f in reduced_dicts])
+    full_req = PredictRequest(task=args.task, frames=[Frame(**f) for f in full_dicts])
+    reduced_req = PredictRequest(task=args.task, frames=[Frame(**f) for f in reduced_dicts])
 
     def _run(req):
         torch.manual_seed(args.seed)

@@ -2,7 +2,7 @@
 
 Run on a GPU machine with FLUX 3 Action weights and a LoRA adapter (e.g. Uni-Server):
 
-    python scripts/verify_f3a_merge_parity.py \
+    python -m nexarm_server.verify_merge_parity \
         --policy-dir /data/raachmario/models/flux-3-action-so101 \
         --encoders-dir /data/raachmario/models/flux-3-action-base \
         --adapter /data/raachmario/adapters/queenskiss_clean108_step8500/pretrained_model
@@ -13,16 +13,11 @@ import base64
 import io
 import math
 import statistics
-import sys
 import time
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT / "cloud") not in sys.path:
-    sys.path.insert(0, str(ROOT / "cloud"))
 
 
 def _encode_jpeg_b64(rgb: np.ndarray, quality: int = 90) -> str:
@@ -104,10 +99,12 @@ def main() -> int:
     if args.warmup < 0:
         parser.error("--warmup must be >= 0")
 
-    import server
     import torch
 
-    unmerged = server.Flux3Model(
+    from nexarm_server.models import Flux3Model
+    from nexarm_server.schema import Frame, PredictRequest
+
+    unmerged = Flux3Model(
         adapter=args.adapter,
         text_encoder_on_cpu=args.text_encoder_on_cpu,
         policy_dir=args.policy_dir,
@@ -115,7 +112,7 @@ def main() -> int:
         merge_lora=False,
     )
     frame_dicts = _make_synthetic_frames(unmerged.n_obs_steps, args.seed)
-    req = server.PredictRequest(task=args.task, frames=[server.Frame(**f) for f in frame_dicts])
+    req = PredictRequest(task=args.task, frames=[Frame(**f) for f in frame_dicts])
 
     out_unmerged, t_unmerged = _time_model(
         unmerged, req, torch=torch, seed=args.seed, warmup=args.warmup, runs=args.runs
@@ -124,7 +121,7 @@ def main() -> int:
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-    merged = server.Flux3Model(
+    merged = Flux3Model(
         adapter=args.adapter,
         text_encoder_on_cpu=args.text_encoder_on_cpu,
         policy_dir=args.policy_dir,

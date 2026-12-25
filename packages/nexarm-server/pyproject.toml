@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-server"
+version = "0.1.0"
+description = "NexArm policy inference server (FLUX 3 Action, Pi0.5) behind /health and /predict"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2",
+    "pillow>=10",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# The GPU hosts install LeRobot with FLUX 3 Action themselves (setup_remote.sh, Slurm venv, Modal
+# image); this extra is for a fresh GPU environment managed by uv.
+flux3 = [
+    "lerobot[flux3,peft] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035",
+]
+
+[project.scripts]
+nexarm-server = "nexarm_server.cli:main"
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
