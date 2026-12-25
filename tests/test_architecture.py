@@ -12,9 +12,20 @@ PACKAGES = Path(__file__).resolve().parents[1] / "packages"
 ALLOWED = {
     "nexarm-contract": {"nexarm_contract"},
     "lerobot-robot-nexarm": {"lerobot_robot_nexarm", "nexarm_contract"},
-    "nexarm-client": {"nexarm_client", "nexarm_contract", "lerobot_robot_nexarm"},
+    "nexarm-client": {"nexarm_client", "nexarm_contract", "lerobot_robot_nexarm", "nexarm_sim"},
     "nexarm-server": {"nexarm_server", "nexarm_contract"},
     "nexarm-train": {"nexarm_train", "nexarm_contract", "nexarm_server"},
+    "nexarm-sim": {"nexarm_sim", "nexarm_contract", "lerobot_robot_nexarm"},
+    "nexarm-vision": {"nexarm_vision", "nexarm_contract", "nexarm_sim"},
+    "nexarm-rl": {
+        "nexarm_rl",
+        "nexarm_contract",
+        "lerobot_robot_nexarm",
+        "nexarm_sim",
+        "nexarm_vision",
+        "nexarm_client",
+        "nexarm_server",
+    },
 }
 FIRST_PARTY = set().union(*ALLOWED.values())
 

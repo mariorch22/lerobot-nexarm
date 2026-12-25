@@ -17,3 +17,6 @@ reference/vendor-firmware/
 !.env.example
 .nexarm/
 third_party/
+
+# Trained RL / vision weights (not in git, see packages/nexarm-rl/README.md)
+/policies/
