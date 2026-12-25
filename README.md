@@ -373,3 +373,23 @@ FLUX 3 Action following BFL's instructions, downloads the SO-101 model, ships
 stops the instance again. The laptop side is `uv run nexarm-client`. Requirements,
 workflow and API are described in [packages/nexarm-train/README.md](packages/nexarm-train/README.md);
 the Uni-Server variant is in `deploy/uni/`.
+
+## Running RL / Queens Kiss policies on the real arm
+
+The RL and Queens Kiss policies are served by `uv run nexarm-rl-serve` and driven by the same
+`nexarm-client`. The launcher does both steps (dry-run by default, `-Execute` asks for `JA`):
+
+```powershell
+$env:NEXARM_POLICY_DIR = "C:\path\to\policies"   # default: policies\ in the repo root
+powershell -ExecutionPolicy Bypass -File deploy\lab\run_queens_kiss.ps1 -FollowerPort COM23
+powershell -ExecutionPolicy Bypass -File deploy\lab\run_queens_kiss.ps1 -FollowerPort COM23 -Execute
+```
+
+Client flags for these policies (all off unless given; F3A / Pi0.5 runs are unchanged):
+`--joint-limits FILE` with `--range-margin` (range guard), `--home` (slow move to the training
+start pose before plan 1), `--scene-size 640x480|native` (old cv2 image path, wrist 256x256),
+`--src-plan-checks` or `--step-*` / `--chunk-*` (full-plan check), `--port COM..` (overrides the
+YAML). On the real arm (`--config`) the camera guard and the run recording
+(`outputs/runs/<time>_<mode>`) are on; turn them off with `--no-camera-guard` / `--no-record`.
+Review a recorded run with `uv run nexarm-review-run outputs\runs\<run>`. Status and differences
+from the old client: [packages/nexarm-rl/docs/CLIENT_GAPS.md](packages/nexarm-rl/docs/CLIENT_GAPS.md).
