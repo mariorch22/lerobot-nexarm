@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-rl"
+version = "0.1.0"
+description = "Reinforcement learning for the NexArm: pawn moves and the Queens Kiss pipeline (residual SAC, BC, phase-2 grasp and toss)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    "lerobot_robot_nexarm",
+    "nexarm-sim",
+    "nexarm-vision",
+    "nexarm-client",
+    "nexarm-server",
+    "numpy",
+    "matplotlib>=3.8",
+    "torch",
+    "opencv-python-headless",
+    "pandas",
+    "pyarrow",
+    "av",
+]
+
+[project.scripts]
+nexarm-rl-make-demos = "nexarm_rl.pawn.make_demos:main"
+nexarm-rl-collect-demos = "nexarm_rl.pawn.collect_demos:main"
+nexarm-rl-train-bc = "nexarm_rl.pawn.train_bc:main"
+nexarm-rl-train-sac = "nexarm_rl.pawn.train_sac:main"
+nexarm-rl-evaluate = "nexarm_rl.pawn.evaluate:main"
+nexarm-rl-check-deployment = "nexarm_rl.pawn.check_deployment:main"
+nexarm-qk-collect-demos = "nexarm_rl.qk.collect_demos:main"
+nexarm-qk-train = "nexarm_rl.qk.train:main"
+nexarm-qk-evaluate = "nexarm_rl.qk.evaluate:main"
+nexarm-qk-phase2-train = "nexarm_rl.qk.phase2_train:main"
+nexarm-qk-view-policy = "nexarm_rl.qk.view_policy:main"
+nexarm-qk-dashboard = "nexarm_rl.qk.dashboard:main"
+nexarm-qk-check-replays = "nexarm_rl.qk.check_replays:main"
+nexarm-rl-serve = "nexarm_rl.serve.cli:main"
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+lerobot_robot_nexarm = { workspace = true }
+nexarm-sim = { workspace = true }
+nexarm-vision = { workspace = true }
+nexarm-client = { workspace = true }
+nexarm-server = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.npz", "*.toml", "*.xml", "*.html"]
+# assets/ has no __init__.py, so the "*" globs above do not reach it in a wheel.
+"nexarm_rl.pawn" = ["assets/*"]
+"nexarm_rl.qk" = ["assets/*", "dashboard_ui.html"]
