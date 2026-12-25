@@ -1,5 +1,5 @@
 # First teleoperation test after both calibrations. Current setup: follower COM13, leader COM14.
-# uv run lerobot-teleoperate --config_path=examples/nexarm/teleoperate_no_cameras.yaml --robot.port=COM13 --teleop.port=COM14
+# uv run lerobot-teleoperate --config_path=configs/teleoperate_no_cameras.yaml --robot.port=COM13 --teleop.port=COM14
 robot:
   type: nexarm_follower
   id: follower

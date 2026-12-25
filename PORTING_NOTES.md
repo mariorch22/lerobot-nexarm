@@ -1953,3 +1953,49 @@ firmware mode on the same follower. Record servo IDs 1–6 and the output of
 the search down to the LeRobot bridge path or its initialization. If
 positions are also missing in the PC tool, first check the power supply and servo bus communication
 at the follower. Reference: [Hiwonder PC Software Control](https://wiki.hiwonder.com/projects/NexArm/en/imitation-learning-version/docs/1_Getting_Started_NexArm.html#_1-4-pc-software-control).
+
+## 24. uv workspace with five packages (2026-12-25)
+
+The flat layout (`src/`, `cloud/`, `scripts/`, `tools/`, `calib/`, `examples/nexarm/`) is
+replaced by a uv workspace. Earlier sections keep their original paths as a historical record;
+this table maps them to the new locations.
+
+| Package | Depends on | Content |
+|---|---|---|
+| `nexarm-contract` | – | `JOINT_NAMES`/`JOINT_KEYS`, SO-101 mappings `v1`/`v2` as package data, `mapping_sha256`, `HISTORY`, `PLAN_STEPS`, `snapshot_indices` |
+| `lerobot_robot_nexarm` | contract, LeRobot pin | plugin (unchanged distribution name, `cloud` extra kept) |
+| `nexarm-client` | contract, plugin | policy client and laptop tools |
+| `nexarm-server` | contract | inference server, split into `schema`, `images`, `provenance`, `models/`, `app`, `cli` |
+| `nexarm-train` | contract, ships server | recipes, vast/Colab/Modal backends, Lab13, dataset tools |
+
+| Old path | New path |
+|---|---|
+| `src/lerobot_robot_nexarm/` | `packages/lerobot-robot-nexarm/src/lerobot_robot_nexarm/` |
+| `src/lerobot_robot_nexarm/so101_mapping.py` | `nexarm_contract/so101_mapping.py` |
+| `calib/nexarm_to_so101{,_v2}.json` | `nexarm_contract/mappings/` (select with `--so101-mapping v1` / `v2`) |
+| `calib/nexarm_measurements.json`, `calib/so101_ref/` | `docs/calibration/` |
+| `cloud/client.py` | `nexarm_client/` (`cli`, `loop`, `guards`, `negotiation`, `payload`, `transport`, `robots`, `run_log`) |
+| `cloud/server.py` | `nexarm_server/` (`python -m nexarm_server`, script `nexarm-server`) |
+| `cloud/replay_eval.py`, `cloud/sim.py` | `nexarm_client/replay_eval.py`, `nexarm_client/sim.py` |
+| `cloud/lora_common.py` | `nexarm_train/recipes.py` |
+| `cloud/deploy.py`, `colab.py`, `modal_train.py`, `modal_serve.py` | `nexarm_train/backends/vast.py`, `colab.py`, `modal_train.py`, `modal_serve.py` |
+| `cloud/lab13.py`, `cloud/setup_remote.sh` | `nexarm_train/lab13.py`, `nexarm_train/setup_remote.sh` |
+| `cloud/README.md`, `cloud/.env.example` | `packages/nexarm-train/README.md`, `.env.example` (repo root) |
+| `scripts/teleoperate_raw.py`, `diagnose_nexarm.py` | `nexarm_client/teleoperate_raw.py`, `diagnose.py` |
+| `scripts/eval_live_preset.py`, `benchmark_predict.py`, `rollout_act_lab13.py` | `nexarm_client/eval_preset.py`, `benchmark.py`, `lab13_rollout.py` |
+| `scripts/inspect_checkpoint_contract.py`, `verify_f3a_*_parity.py` | `nexarm_server/inspect_checkpoint.py`, `verify_*_parity.py` |
+| `scripts/*.slurm`, `scripts/train_f3a_slurm.sh` | `deploy/uni/` (`train_f3a.slurm`) |
+| `tools/align_camera.py` | `nexarm_client/align_camera.py` |
+| `tools/convert_dataset_to_so101.py`, `build_clean_v2.py`, `validate_clean_v2.py`, `build_nexarm_chess_v2.py` | `nexarm_train/data/convert_so101.py`, `build_clean_v2.py`, `validate_clean_v2.py`, `build_chess_v2.py` |
+| `examples/nexarm/*.yaml` | `configs/` |
+| `tests/` | `packages/*/tests/` per package; cross-package tests stay in `tests/` |
+
+Behavior is unchanged. `bus.py` is byte-identical (same SHA-256), the mapping JSON files are
+untouched so their SHA-256 values and the `/health` check stay valid, and the wire format is the
+same. Hard-coded repo paths became environment variables (`NEXARM_ENV_FILE`, `NEXARM_STATE_DIR`,
+`NEXARM_WORKSPACE`) or cwd-relative defaults, so commands run from the repo root. vast.ai and the
+Slurm scripts now ship `nexarm_contract` + `nexarm_server` as packages and start
+`python -m nexarm_server`; Modal uses `add_local_python_source`. The copy of the old
+`cloud/server.py` on the Uni server keeps working until `packages/` is copied there
+(see the header of `deploy/uni/serve_*.slurm`). `tests/test_architecture.py` enforces the
+allowed imports between the packages.

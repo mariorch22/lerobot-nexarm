@@ -2,7 +2,7 @@
 
 Status: 2026-11-14. This file describes what was built, what came out of it and what is
 open. Details on individual decisions are in `PORTING_NOTES.md`, operating the cloud is
-covered in `cloud/README.md`.
+covered in `packages/nexarm-train/README.md`.
 
 ## Summary
 
@@ -18,12 +18,12 @@ covered in `cloud/README.md`.
 
 | Part | Location | Task |
 | --- | --- | --- |
-| Plugin | `src/lerobot_robot_nexarm/` | Serial protocol, follower and leader for LeRobot, calibration, conversion ticks ↔ degrees |
-| Raw teleoperation | `scripts/teleoperate_raw.py` | Leader drives follower without calibration, with camera preview |
-| Deployment | `cloud/deploy.py` | `up`, `status`, `down`: rent, set up, open tunnel, stop |
-| Setup | `cloud/setup_remote.sh` | Installation on the instance following the BFL guide, model download, server start |
-| Server | `cloud/server.py` | FastAPI with `/health` and `/predict`, runs on the instance |
-| Client | `cloud/client.py` | Loop on the laptop: observe, fetch plan, check, send 32 commands |
+| Plugin | `packages/lerobot-robot-nexarm/` | Serial protocol, follower and leader for LeRobot, calibration, conversion ticks ↔ degrees |
+| Raw teleoperation | `nexarm_client/teleoperate_raw.py` | Leader drives follower without calibration, with camera preview |
+| Deployment | `nexarm_train/backends/vast.py` | `up`, `status`, `down`: rent, set up, open tunnel, stop |
+| Setup | `nexarm_train/setup_remote.sh` | Installation on the instance following the BFL guide, model download, server start |
+| Server | `packages/nexarm-server/` | FastAPI with `/health` and `/predict`, runs on the instance |
+| Client | `packages/nexarm-client/` | Loop on the laptop: observe, fetch plan, check, send 32 commands |
 
 LeRobot is pinned to commit `2f05d8f64d62a865c368a9fdf0ba3d8423e28035`, on the laptop
 and on the instance.
@@ -122,7 +122,7 @@ Folder `C:\Users\mario\robot\lerobot-20261114T070646Z-1-001`: four datasets with
 
 ### Simulated arm in MuJoCo (2026-11-14)
 
-`cloud/sim.py` replaces the arm in the client with a MuJoCo model (`--sim`). The model
+`nexarm_client/sim.py` replaces the arm in the client with a MuJoCo model (`--sim`). The model
 comes from `github.com/khanhthanhdev/lerobot-nexarm` and lies uncommitted in
 `third_party/`.
 
@@ -192,7 +192,7 @@ the plugin, the cloud client in dry-run or with `--execute`.
 
 The original planning in the workspace folder is outdated in these places:
 
-- The code lives in `cloud/`, not in `scripts/cloud/`.
+- The code lives in the workspace packages under `packages/` (see the README).
 - Instead of `session_start.py`, `session_stop.py` and `status.py` there is one `deploy.py` that
   also rents the instance itself. It does not need a `VAST_INSTANCE_ID`.
 - `/predict` takes a list of up to eight steps (`frames`) instead of a single
@@ -219,5 +219,5 @@ The original planning in the workspace folder is outdated in these places:
 
 ## Keep an eye on costs
 
-`Ctrl+C` only closes the tunnel. The instance keeps costing money until `uv run cloud/deploy.py
+`Ctrl+C` only closes the tunnel. The instance keeps costing money until `uv run nexarm-vast
 down` has run. `down --destroy` deletes it together with the model.

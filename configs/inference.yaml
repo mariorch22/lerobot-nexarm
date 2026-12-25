@@ -1,4 +1,4 @@
-# uv run lerobot-rollout --config_path=examples/nexarm/inference.yaml --policy.path=YOUR_ADAPTED_CHECKPOINT
+# uv run lerobot-rollout --config_path=configs/inference.yaml --policy.path=YOUR_ADAPTED_CHECKPOINT
 # Use an adapted checkpoint. Current follower: COM13; recheck port / camera indices for other setups.
 robot:
   type: nexarm_follower

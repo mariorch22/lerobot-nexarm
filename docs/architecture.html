@@ -359,7 +359,7 @@
   <div class="sidebar">
     <div class="side-box" id="inspector">
       <h2>Node inspector <span class="badge live" id="insp-badge">ready</span></h2>
-      <div class="path-pill" id="insp-path">cloud/client.py</div>
+      <div class="path-pill" id="insp-path">packages/nexarm-client</div>
       <div class="kv" id="insp-desc">Click a building block in the graph to see its role, dependencies and swappability.</div>
       <div class="kv"><b>Depends on / uses:</b><ul class="dep-list" id="insp-in"></ul></div>
       <div class="kv"><b>Used by / delivers to:</b><ul class="dep-list" id="insp-out"></ul></div>
@@ -370,8 +370,8 @@
       <h2>Why this is modular (upgrades now built in!)</h2>
       <div class="kv"><b>Core idea:</b> The HTTP contract (<code>/health</code> + <code>/predict</code>) cleanly separates <b>robot + safety</b> (layers 1-2) from <b>policy + GPU</b> (layers 4-5).</div>
       <div class="upgrade-item" style="border-left-color: var(--green); background: rgba(52, 211, 153, 0.06);">
-        <b>Live: <code>cloud/modal_serve.py</code>:</b> Exposes <code>server.py</code> as a direct HTTPS URL via <code>@modal.asgi_app()</code> (including an optional bearer token &amp; shared volume). Exactly the same client:
-        <br/><code>uv run python cloud/client.py --url https://...modal.run --config ...</code> (no SSH tunnel!).
+        <b>Live: <code>nexarm_train/backends/modal_serve.py</code>:</b> Exposes <code>server.py</code> as a direct HTTPS URL via <code>@modal.asgi_app()</code> (including an optional bearer token &amp; shared volume). Exactly the same client:
+        <br/><code>uv run nexarm-client --url https://...modal.run --config ...</code> (no SSH tunnel!).
       </div>
       <div class="upgrade-item" style="border-left-color: var(--green); background: rgba(52, 211, 153, 0.06);">
         <b>Live: auto-negotiation in <code>client.py</code>:</b> <code>client.py</code> reads <code>policy_type</code>, <code>n_obs_steps</code> and <code>n_action_steps</code> automatically from <code>/health</code>, so <code>--no-resize</code>, <code>--history</code> and <code>--plan-steps</code> are now only optional overrides.
@@ -390,7 +390,7 @@
     <h2>Policy contract comparison (for <code>client.py</code> &amp; <code>server.py</code>)</h2>
     <div class="kv"><b>FLUX 3 Action (<code>Flux3Model</code>):</b> expects <code>8</code> history ticks, <code>256×256</code> images, a <code>last_command</code> anchor and SO-101 angles, returns <code>32</code> steps (~<code>1.0 s</code> on a 5090). Training: <code>colab.py</code>, <code>deploy.py</code>, <code>modal_train.py</code>.</div>
     <div class="kv"><b>Pi0.5 (<code>Pi05Model</code>):</b> needs only <code>1</code> frame, native <code>640×480</code> images (<code>--no-resize</code>) and the checkpoint's own quantiles; returns up to <code>50</code> (default <code>32</code>) steps (~<code>0.21 s</code> on the university L20). Training: <code>train_pi05_expert_v2.slurm</code>.</div>
-    <div class="kv"><b>SO-101-Mapping (<code>calib/nexarm_to_so101.json</code>):</b> stays with the client (or in the robot plugin), no matter whether FLUX3 or Pi0.5 was trained on <code>*_so101</code> data.</div>
+    <div class="kv"><b>SO-101-Mapping (<code>nexarm_contract</code>, <code>--so101-mapping v1|v2</code>):</b> stays with the client (or in the robot plugin), no matter whether FLUX3 or Pi0.5 was trained on <code>*_so101</code> data.</div>
   </div>
 </div>
 
@@ -401,15 +401,15 @@ const NODES = [
     id: "hw", x: 24, y: 64, w: 160, h: 74,
     fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "REAL ARM",
     title: "NexArm + cameras", sub: "lerobot_robot_nexarm",
-    path: "src/lerobot_robot_nexarm/",
+    path: "packages/lerobot-robot-nexarm/",
     desc: "Real 6-DoF follower (HX-30HM, 1 Mbps serial) + OpenCV scene/wrist (640x480 @ 30 Hz).",
     swap: "Swappable with MuJoCo (sim.py) or FakeRobot for tests without the arm."
   },
   {
     id: "sim", x: 24, y: 166, w: 160, h: 68,
     fill: "#16243a", stroke: "#34d399", tagColor: "#34d399", tag: "SIMULATION",
-    title: "MuJoCo / FakeRobot", sub: "cloud/sim.py + FakeRobot",
-    path: "cloud/sim.py",
+    title: "MuJoCo / FakeRobot", sub: "nexarm_client/sim.py + FakeRobot",
+    path: "nexarm_client/sim.py",
     desc: "Software twin (MujocoRobot --sim or FakeRobot --fake-robot) with an identical robot interface.",
     swap: "Same client.py, only the --sim or --fake-robot flag instead of --config."
   },
@@ -417,15 +417,15 @@ const NODES = [
     id: "calib", x: 24, y: 266, w: 160, h: 78,
     fill: "#1a2234", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "COORDINATES",
     title: "SO-101 Mapping", sub: "nexarm_to_so101.json",
-    path: "calib/nexarm_to_so101.json",
+    path: "nexarm_contract/mappings/nexarm_to_so101.json",
     desc: "Lossless conversion NexArm <-> SO-101 (signs & CAD offsets) plus calibration limits.",
     swap: "Omit for native checkpoints; required for all *_so101 models."
   },
   {
     id: "conv", x: 24, y: 376, w: 160, h: 72,
     fill: "#1a2234", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "DATASET-PREP",
-    title: "Dataset Converter", sub: "convert_dataset_to_so101.py",
-    path: "tools/convert_dataset_to_so101.py",
+    title: "Dataset Converter", sub: "convert_so101.py",
+    path: "nexarm_train/data/convert_so101.py",
     desc: "Converts raw NexArm datasets into SO-101 coordinates and recomputes exact quantiles/stats.",
     swap: "Standalone offline script run before the Hub upload."
   },
@@ -434,18 +434,18 @@ const NODES = [
   {
     id: "client", x: 222, y: 108, w: 160, h: 120,
     fill: "#15253f", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "ALWAYS THE SAME",
-    title: "cloud/client.py", sub: "30 Hz + Safety Guards",
-    path: "cloud/client.py",
+    title: "packages/nexarm-client", sub: "30 Hz + Safety Guards",
+    path: "packages/nexarm-client",
     desc: "Central laptop client: reads arm+cameras, negotiates policy parameters via /health, maps SO-101, checks drift/jumps/travel, sends at 30 Hz.",
     swap: "Speaks ONLY HTTP (/health, /predict), no matter which policy or GPU host is behind it."
   },
   {
     id: "replay", x: 222, y: 274, w: 160, h: 74,
     fill: "#182135", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "OFFLINE EVAL",
-    title: "cloud/replay_eval.py", sub: "Dataset vs Server MSE",
-    path: "cloud/replay_eval.py",
+    title: "nexarm_client/replay_eval.py", sub: "Dataset vs Server MSE",
+    path: "nexarm_client/replay_eval.py",
     desc: "Compares server predictions against recorded episodes (model vs hold) without moving the arm.",
-    swap: "Uses encode_image & http_predict directly from cloud/client.py."
+    swap: "Uses encode_image & http_predict directly from packages/nexarm-client."
   },
 
   // Layer 3: Contract (x=420, w=120)
@@ -453,7 +453,7 @@ const NODES = [
     id: "contract", x: 420, y: 118, w: 120, h: 152,
     fill: "#0f2338", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "MODULE BOUNDARY",
     title: "HTTP API", sub: "/health + /predict",
-    path: "cloud/server.py (FastAPI)",
+    path: "nexarm_server/app.py (FastAPI)",
     desc: "GET /health reports ready, policy_type, n_obs_steps, n_action_steps. POST /predict takes {task, frames} and returns {commands, seconds}.",
     swap: "Reachable via SSH tunnel (127.0.0.1:8000) OR direct HTTPS (e.g. Modal)."
   },
@@ -462,8 +462,8 @@ const NODES = [
   {
     id: "server", x: 578, y: 92, w: 180, h: 80,
     fill: "#16263d", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "FASTAPI SERVER",
-    title: "cloud/server.py", sub: "Stateless + lock",
-    path: "cloud/server.py",
+    title: "packages/nexarm-server", sub: "Stateless + lock",
+    path: "packages/nexarm-server",
     desc: "Unified inference host: loads one policy backend and resets the pre/postprocessor per request.",
     swap: "Runs on the university GPU, vast.ai or in the Modal container."
   },
@@ -471,7 +471,7 @@ const NODES = [
     id: "p_flux3", x: 578, y: 204, w: 180, h: 74,
     fill: "#1b2238", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "POLICY",
     title: "Flux3Model", sub: "8 Frames | 256x256 | LoRA",
-    path: "cloud/server.py (Flux3Model)",
+    path: "nexarm_server/models/flux3.py",
     desc: "FLUX 3 Action (BFL SO-101 checkpoint + optional LoRA adapter + text_encoder/video_vae).",
     swap: "Needs ~16-24 GB VRAM + NATTEN + PyTorch cu128."
   },
@@ -479,7 +479,7 @@ const NODES = [
     id: "p_pi05", x: 578, y: 308, w: 180, h: 74,
     fill: "#1b2238", stroke: "#34d399", tagColor: "#34d399", tag: "POLICY",
     title: "Pi05Model", sub: "1 Frame | 640x480 | Expert/LoRA",
-    path: "cloud/server.py (Pi05Model)",
+    path: "nexarm_server/models/pi05.py",
     desc: "Pi0.5 (action expert or LoRA), uses its own checkpoint quantiles + PaliGemma tokenizer.",
     swap: "Needs ~10-16 GB VRAM (half an L20 with --gres=shard:1 also works)."
   },
@@ -487,7 +487,7 @@ const NODES = [
     id: "p_mock", x: 578, y: 412, w: 180, h: 66,
     fill: "#1b2238", stroke: "#93a4c3", tagColor: "#93a4c3", tag: "TEST-MOCK",
     title: "Mock / SweepModel", sub: "--mock | --mock-sweep",
-    path: "cloud/server.py",
+    path: "packages/nexarm-server",
     desc: "No ML model, no GPU: holds the state or runs a slow sine test motion.",
     swap: "For pure tunnel, client and sim tests."
   },
@@ -505,7 +505,7 @@ const NODES = [
     id: "vast", x: 796, y: 176, w: 200, h: 86,
     fill: "#192238", stroke: "#38bdf8", tagColor: "#38bdf8", tag: "RENTED GPU | 5090",
     title: "vast.ai (deploy.py)", sub: "train + up (Tunnel)",
-    path: "cloud/deploy.py",
+    path: "nexarm_train/backends/vast.py",
     desc: "Rents an RTX 5090, uploads server.py/setup_remote.sh, starts FLUX3 training or the server + SSH tunnel automatically.",
     swap: "Supports FLUX3 training & serving; Pi0.5 support can be added the same way."
   },
@@ -513,7 +513,7 @@ const NODES = [
     id: "colab", x: 796, y: 286, w: 200, h: 78,
     fill: "#1c2136", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "COLAB CLI (WSL)",
     title: "Google Colab (colab.py)", sub: "Training only -> HF Hub",
-    path: "cloud/colab.py",
+    path: "nexarm_train/backends/colab.py",
     desc: "Starts A100/G4 sessions via google-colab-cli, syncs checkpoints live to the HF Hub. No long-running live serving.",
     swap: "Exports adapters to HF -> serving then on vast.ai, the university GPU or Modal."
   },
@@ -521,15 +521,15 @@ const NODES = [
     id: "modal", x: 796, y: 388, w: 200, h: 92,
     fill: "#162a2a", stroke: "#34d399", tagColor: "#34d399", tag: "SERVERLESS L40S/A100",
     title: "Modal (train + serve)", sub: "modal_train + modal_serve",
-    path: "cloud/modal_train.py & cloud/modal_serve.py",
+    path: "nexarm_train/backends/modal_*.py",
     desc: "Serverless GPU: image with LeRobot+NATTEN cached, 25 GB of F3A weights on a shared volume. Direct HTTPS serving via @modal.asgi_app() with optional bearer auth and auto scale-down.",
     swap: "Ideal for 'FLUX3 + LoRA on Modal + the same client.py without an SSH tunnel'."
   },
   {
     id: "lab13", x: 796, y: 504, w: 200, h: 66,
     fill: "#181d2b", stroke: "#64748b", tagColor: "#94a3b8", tag: "SEPARATE",
-    title: "ACT Coursework (lab13)", sub: "cloud/lab13.py",
-    path: "cloud/lab13.py",
+    title: "ACT Coursework (lab13)", sub: "nexarm_train/lab13.py",
+    path: "nexarm_train/lab13.py",
     desc: "Standalone course script for ACT on a vast.ai RTX 4090 (independent of FLUX3/Pi0.5).",
     swap: "Separate from the HTTP inference stack."
   },
@@ -538,8 +538,8 @@ const NODES = [
   {
     id: "common", x: 1034, y: 64, w: 182, h: 86,
     fill: "#1c2036", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "SHARED RECIPE",
-    title: "lora_common.py", sub: "F3A recipe + HF sync",
-    path: "cloud/lora_common.py",
+    title: "recipes.py", sub: "F3A recipe + HF sync",
+    path: "nexarm_train/recipes.py",
     desc: "Shared F3A LoRA training recipe, dataset download check, log parser (curves) & .env token loader.",
     swap: "Shared by deploy.py, colab.py and modal_train.py."
   },
@@ -547,7 +547,7 @@ const NODES = [
     id: "setup", x: 1034, y: 174, w: 182, h: 82,
     fill: "#1c2036", stroke: "#a78bfa", tagColor: "#a78bfa", tag: "SHARED ENV",
     title: "setup_remote.sh", sub: "LeRobot + NATTEN + F3A",
-    path: "cloud/setup_remote.sh",
+    path: "nexarm_train/setup_remote.sh",
     desc: "Idempotent GPU setup: LeRobot @ 2f05d8f6, Torch 2.11 cu128, NATTEN, 25 GB of F3A base weights, tmux server.",
     swap: "Identical runtime environment on vast.ai, Colab and Modal."
   },
@@ -602,7 +602,7 @@ const EDGES = [
 const PRESETS = {
   all: {
     title: "Full architecture: all modules & swap boundaries",
-    desc: "All scripts in cloud/ and on the university server. Each layer can be swapped on its own as long as the HTTP contract (/health + /predict) stays stable.",
+    desc: "All workspace packages under packages/ and the Slurm scripts in deploy/uni/. Each layer can be swapped on its own as long as the HTTP contract (/health + /predict) stays stable.",
     nodes: NODES.map(n => n.id),
     edges: EDGES.map(e => e.id),
     cmd: "# Pick any combo above to see the exact startup workflow."
@@ -619,10 +619,10 @@ sbatch ~/serve_pi05.slurm
 ssh -N -L 8000:127.0.0.1:8000 raachmario@10.14.17.180
 
 # 3) On the laptop (PowerShell window 2, test without --execute first!):
-uv run python cloud/client.py \\
-  --config examples/nexarm/inference.yaml \\
+uv run nexarm-client \\
+  --config configs/inference.yaml \\
   --no-resize --history 1 --plan-steps 32 \\
-  --so101-mapping calib/nexarm_to_so101.json \\
+  --so101-mapping v1 \\
   --task "Queens Kiss - Pick up the white pawn, knock over the black king with it, then pick up the king and toss it into the box." \\
   --execute`
   },
@@ -632,13 +632,13 @@ uv run python cloud/client.py \\
     nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "vast", "common", "setup", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_vast", "e_vast_com", "e_vast_set", "e_com_hf", "e_set_hf", "e_vast_hf"],
     cmd: `# Training on a rented RTX 5090:
-uv run cloud/deploy.py train --dataset-repo Mario12355/nexarm_chess_v2_so101 --run chess_v2 --batch-size 1
+uv run nexarm-vast train --dataset-repo Mario12355/nexarm_chess_v2_so101 --run chess_v2 --batch-size 1
 
 # Start the server + automatic SSH tunnel on port 8000:
-uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_chess_v2_so101_5k
+uv run nexarm-vast up --adapter-repo Mario12355/nexarm_lora_chess_v2_so101_5k
 
 # Same client.py (without --no-resize, since FLUX3 expects 8x 256x256):
-uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "move the white pawn from e2 to e4" --execute`
+uv run nexarm-client --config configs/inference.yaml --so101-mapping v1 --task "move the white pawn from e2 to e4" --execute`
   },
   flux_colab: {
     title: "FLUX 3 Action × Google Colab (training in WSL -> HF Hub -> serving)",
@@ -646,11 +646,11 @@ uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-ma
     nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "colab", "vast", "common", "setup", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_vast", "e_col_com", "e_col_set", "e_com_hf", "e_set_hf", "e_vast_hf"],
     cmd: `# Training in WSL Ubuntu:
-python3 cloud/colab.py train --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_flux3 --steps 5000 --stop-after
+uv run nexarm-colab train --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_flux3 --steps 5000 --stop-after
 
 # Then load the adapter on vast.ai (or another server) & serve it via tunnel:
-uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_qk_flux3
-uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "Queens Kiss - ..." --execute`
+uv run nexarm-vast up --adapter-repo Mario12355/nexarm_lora_qk_flux3
+uv run nexarm-client --config configs/inference.yaml --so101-mapping v1 --task "Queens Kiss - ..." --execute`
   },
   flux_modal: {
     title: "FLUX 3 Action × Modal (serverless training + HTTPS serving without a tunnel)",
@@ -658,17 +658,17 @@ uv run python cloud/client.py --config examples/nexarm/inference.yaml --so101-ma
     nodes: ["hw", "calib", "client", "contract", "server", "p_flux3", "modal", "common", "setup", "hf"],
     edges: ["e_hw_cli", "e_cal_cli", "e_cli_con", "e_con_srv", "e_srv_f3", "e_f3_mod", "e_mod_con", "e_mod_com", "e_mod_set", "e_com_hf", "e_set_hf"],
     cmd: `# 1) Optional: FLUX3 LoRA training on Modal:
-modal deploy cloud/modal_train.py
-modal run cloud/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
+modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_train.py
+modal run packages/nexarm-train/src/nexarm_train/backends/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
 
 # 2) Deploy FLUX3 + LoRA live on Modal (no image rebuild when switching adapters!):
 $env:NEXARM_ADAPTER_REPO = "Mario12355/nexarm_lora_chess_v2_so101_5k"
 $env:NEXARM_API_TOKEN = "<optional-bearer-token>"
-modal deploy cloud/modal_serve.py
+modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_serve.py
 # -> returns e.g. https://<workspace>--nexarm-serve-flux3server-web.modal.run
 
 # 3) The same client.py without an SSH tunnel (auto-negotiation via /health):
-uv run python cloud/client.py --url https://<workspace>--nexarm-serve-flux3server-web.modal.run --config examples/nexarm/inference.yaml --so101-mapping calib/nexarm_to_so101.json --task "move the white pawn from e2 to e4" --execute`
+uv run nexarm-client --url https://<workspace>--nexarm-serve-flux3server-web.modal.run --config configs/inference.yaml --so101-mapping v1 --task "move the white pawn from e2 to e4" --execute`
   },
   local_sim: {
     title: "Local without hardware: mock server, MuJoCo sim & offline replay",
@@ -676,10 +676,10 @@ uv run python cloud/client.py --url https://<workspace>--nexarm-serve-flux3serve
     nodes: ["sim", "calib", "client", "replay", "contract", "server", "p_mock"],
     edges: ["e_sim_cli", "e_cal_cli", "e_cli_rep", "e_rep_con", "e_cli_con", "e_con_srv", "e_srv_mk"],
     cmd: `# Terminal 1: local mock server without GPU:
-uv run --with fastapi --with uvicorn cloud/server.py --mock-sweep
+uv run nexarm-server --mock-sweep
 
 # Terminal 2: client with MuJoCo simulation (or --fake-robot):
-uv run --with mujoco python cloud/client.py --sim third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/scene.xml --video outputs/sim.mp4 --execute`
+uv run --extra sim nexarm-client --sim third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/scene.xml --video outputs/sim.mp4 --execute`
   }
 };
 

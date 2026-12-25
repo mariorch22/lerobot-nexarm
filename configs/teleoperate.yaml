@@ -1,4 +1,4 @@
-# From the plugin repo: uv run lerobot-teleoperate --config_path=examples/nexarm/teleoperate.yaml
+# From the plugin repo: uv run lerobot-teleoperate --config_path=configs/teleoperate.yaml
 # Current setup: follower COM13, leader COM14. Recheck ports / camera indices for other setups.
 robot:
   type: nexarm_follower

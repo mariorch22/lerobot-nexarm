@@ -1,4 +1,4 @@
-# uv run lerobot-record --config_path=examples/nexarm/record.yaml
+# uv run lerobot-record --config_path=configs/record.yaml
 # Current setup: follower COM13, leader COM14. Recheck ports / camera indices for other setups.
 robot:
   type: nexarm_follower

@@ -129,7 +129,7 @@ A short trial run with `--steps=40` cheaply clarifies the first two points.
 ## Afterwards: inference
 
 `lerobot-rollout` from the guide needs model and arm on the same computer and does not fit
-our setup. Our `cloud/server.py` has `--adapter` for this: it loads the
+our setup. Our inference server (`nexarm-server`) has `--adapter` for this: it loads the
 base checkpoint and the trained adapter on top of it. The client stays unchanged.
 
 Order for the first test:

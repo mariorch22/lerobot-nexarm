@@ -18,7 +18,7 @@ $files = @(
   "policy_postprocessor_step_0_flux3_action_history_unnormalizer.safetensors"
 )
 hf download black-forest-labs/flux-3-action-so101 @files --revision e2584b2698e3b88368854976e354af87ec9893c6 --local-dir reference/flux3-so101
-uv run python -B scripts/inspect_checkpoint_contract.py reference/flux3-so101 --report reference/contract_report.json
+uv run python -B -m nexarm_server.inspect_checkpoint reference/flux3-so101 --report docs/reference/contract_report.json
 ```
 
 The script reads only local JSONs and small normalizer files. It checks that all

@@ -11,20 +11,38 @@ The agent that wrote this package never connected or moved the hardware; the
 automated tests run against serial and camera mocks only.
 Source comparison, decisions and limits are in [PORTING_NOTES.md](PORTING_NOTES.md).
 
+## Repository layout
+
+The repo is a uv workspace with five packages and one lock file. Arrows point to what
+a package may import; `tests/test_architecture.py` enforces it.
+
+| Package | Import name | What it holds | Depends on |
+|---|---|---|---|
+| `packages/nexarm-contract` | `nexarm_contract` | joint names, NexArm ↔ SO-101 mappings `v1`/`v2`, wire constants (stdlib only) | – |
+| `packages/lerobot-robot-nexarm` | `lerobot_robot_nexarm` | the LeRobot plugin: motor bus, `nexarm_follower`, `nexarm_leader` | contract, LeRobot |
+| `packages/nexarm-client` | `nexarm_client` | laptop runtime: policy client loop, replay eval, raw teleop, diagnostics | contract, plugin |
+| `packages/nexarm-server` | `nexarm_server` | GPU inference server for FLUX 3 Action and Pi0.5 | contract |
+| `packages/nexarm-train` | `nexarm_train` | LoRA recipes, vast.ai/Colab/Modal backends, Lab13, dataset builders | contract (+ ships the server) |
+
+Everything else is not Python: `configs/` (LeRobot CLI configs), `deploy/uni/` (Slurm
+scripts for the Uni server), `docs/` and repo-level tests in `tests/`. Commands below
+run from the repo root, because configs and outputs use paths relative to it.
+
 ## Installation on Windows with uv and Python 3.12
 
 In PowerShell, inside the existing `lerobot-nexarm` repo:
 
 ```powershell
-uv venv --python 3.12
-# The upstream LFS test images are not needed to build the package.
+# The upstream LFS test images are not needed to build the packages.
 $env:GIT_LFS_SKIP_SMUDGE = "1"
-uv pip install "lerobot[core_scripts] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035"
-uv pip install -e .
-# Dev dependencies and a reproducible environment:
+# Creates .venv with Python 3.12, the pinned LeRobot and all five packages (editable):
 uv sync --locked
 uv run pytest
 ```
+
+`uv sync` installs the workspace packages in editable mode, so code changes are live
+without reinstalling. To install only the plugin next to an existing pinned LeRobot,
+`uv pip install -e packages/lerobot-robot-nexarm` works as well.
 
 With `uv run` you don't need to activate the venv. If you want to:
 `.\.venv\Scripts\Activate.ps1`. Do not install `hiwonder-fork` or `old/finsh` into
@@ -32,7 +50,8 @@ the same environment, since both use the import name `lerobot`.
 `core_scripts` pulls in the dependencies of the standard CLIs.
 
 On the GPU server, `uv sync --locked --extra cloud` adds the upstream `flux3` extra
-**at the same git commit**. The plugin itself never loads a model.
+**at the same git commit** (the server package has the same as `nexarm-server[flux3]`).
+The plugin itself never loads a model.
 
 ## Finding ports and cameras
 
@@ -60,7 +79,7 @@ For the first test with the leader there is the same raw-value flow as in `old`.
 Run it from this repo; the ports last assigned were follower COM13 and leader COM14:
 
 ```powershell
-uv run --locked python scripts/teleoperate_raw.py --follower-port=COM13 --leader-port=COM14
+uv run --locked nexarm-teleop-raw --follower-port=COM13 --leader-port=COM14
 ```
 
 **This command can move the arm.** The leader gets torque off, the follower gets
@@ -76,12 +95,12 @@ follower.
 The same raw mode **with cameras and live images in Rerun**:
 
 ```powershell
-uv run --locked python scripts/teleoperate_raw.py --follower-port=COM13 --leader-port=COM14 --camera-config=examples/nexarm/teleoperate.yaml
+uv run --locked nexarm-teleop-raw --follower-port=COM13 --leader-port=COM14 --camera-config=configs/teleoperate.yaml
 ```
 
 The script takes its camera read path from the vendor fork and uses the current
 LeRobot cameras. It reads only `robot.cameras` from the
-[existing YAML](examples/nexarm/teleoperate.yaml): `scene` on index 1 and `wrist` on
+[existing YAML](configs/teleoperate.yaml): `scene` on index 1 and `wrist` on
 index 2, each 640×480, 30 fps, MJPG. Adjust indices and names there to match your
 setup and find the cameras with `uv run lerobot-find-cameras opencv`. The COM ports
 still come from the two CLI arguments. Calibration fields, `fps` and `display_data`
@@ -100,7 +119,7 @@ finished calibration.
 Show the **teleoperation rate you actually get** with `--show-fps`:
 
 ```powershell
-uv run --locked python scripts/teleoperate_raw.py --follower-port=COM13 --leader-port=COM14 --camera-config=examples/nexarm/teleoperate.yaml --show-fps
+uv run --locked nexarm-teleop-raw --follower-port=COM13 --leader-port=COM14 --camera-config=configs/teleoperate.yaml --show-fps
 ```
 
 Once per second it prints `Measured FPS` with loop iterations per second. `loop` is
@@ -215,7 +234,7 @@ For a first test without cameras there is a separate config. With the ports last
 assigned on our setup, follower COM13 and leader COM14:
 
 ```powershell
-uv run lerobot-teleoperate --config_path=examples/nexarm/teleoperate_no_cameras.yaml --robot.port=COM13 --teleop.port=COM14
+uv run lerobot-teleoperate --config_path=configs/teleoperate_no_cameras.yaml --robot.port=COM13 --teleop.port=COM14
 ```
 
 A CLI override with `--robot.cameras="{}"` does not reliably clear camera entries
@@ -223,8 +242,8 @@ already read from the YAML with the pinned parser. Use the separate config inste
 and check the COM assignment again on other hardware.
 
 ```powershell
-uv run lerobot-teleoperate --config_path=examples/nexarm/teleoperate.yaml
-uv run lerobot-record --config_path=examples/nexarm/record.yaml
+uv run lerobot-teleoperate --config_path=configs/teleoperate.yaml
+uv run lerobot-record --config_path=configs/record.yaml
 ```
 
 The recording example records ten episodes locally. Adjust dataset name, task and
@@ -237,7 +256,7 @@ sent**, and LeRobot stores those as actions. Measured values stay observations.
 The inference example needs a checkpoint that fits your own setup:
 
 ```powershell
-uv run lerobot-rollout --config_path=examples/nexarm/inference.yaml --policy.path=YOUR_ADAPTED_CHECKPOINT
+uv run lerobot-rollout --config_path=configs/inference.yaml --policy.path=YOUR_ADAPTED_CHECKPOINT
 ```
 
 It sets `return_to_initial_position: false` because the plugin does not report a
@@ -258,13 +277,13 @@ hold capability. F3A adaptation and the policy server are not part of this packa
   position reads are tried three times.
 - **Follower doesn't answer during calibration:** with the follower port confirmed
   and external power on, a human can dump the transport:
-  `uv run --locked python scripts/diagnose_nexarm.py --port=COM13`.
+  `uv run --locked nexarm-diagnose --port=COM13`.
   Support the arm first. The call uses the same bridge and torque-off path, sends no
   position targets and needs no calibration. It prints TX and received RX bytes and
   sends the bridge exit command when it ends. A timeout without RX and received but
   unparseable frames are different findings.
   To test the suspicion that opening the port restarts the board:
-  `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --startup-wait=2`.
+  `uv run --locked nexarm-diagnose --port=COM13 --startup-wait=2`.
   Only this diagnostic call waits before the first bridge command; normal driver
   behavior is unchanged and RTS/DTR are not toggled. This is an unconfirmed
   hypothesis, not a firmware fix.
@@ -274,14 +293,14 @@ hold capability. F3A adaptation and the policy server are not part of this packa
   calibration mode and does not change the production driver.
   `--inactive-control-lines` is another explicit diagnostic comparison: DTR and RTS
   are set to False before opening, to look for an RTS/DTR-triggered reset. Example:
-  `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --startup-wait=2 --inactive-control-lines`.
+  `uv run --locked nexarm-diagnose --port=COM13 --startup-wait=2 --inactive-control-lines`.
   The default keeps the original port opening. Whether this option has any effect on
   the actual NexArm board is not proven yet; it is neither a firmware update nor a
   change to the installed robot driver.
   If the follower stays silent, the USB link can be checked independently of the
   servo bridge. Support the follower, switch it off and unplug USB; then switch it
   on, plug USB back in and wait for it to boot. In normal firmware mode:
-  `uv run --locked python scripts/diagnose_nexarm.py --port=COM13 --controller-probe --startup-wait=5 --inactive-control-lines`.
+  `uv run --locked nexarm-diagnose --port=COM13 --controller-probe --startup-wait=5 --inactive-control-lines`.
   This mode sends only the vendor's CMD 1 firmware version query and no bridge,
   torque or position commands. A version confirms controller communication; a
   timeout does not identify the installed firmware. Inside an active bridge this
@@ -316,16 +335,20 @@ hold capability. F3A adaptation and the policy server are not part of this packa
 
 ```powershell
 uv run pytest
-uv run ruff check src tests scripts
-uv run ruff format --check src tests scripts
+uv run ruff check .
+uv run ruff format --check .
 ```
 
 The tests forbid real `serial.Serial` calls and replace the transport with byte
 stream mocks. Discovery also runs in a fresh process, and the examples are checked
 against the actual CLI dataclasses.
 
-To bump, pick the new upstream commit deliberately and change **both** git references
-in `pyproject.toml` together. Compare discovery, base classes, calibration format,
+To bump, pick the new upstream commit deliberately and change **every** reference
+together: the git URLs in `packages/lerobot-robot-nexarm/pyproject.toml` (dependency
+and `cloud` extra), `packages/nexarm-server/pyproject.toml` (`flux3` extra) and
+`packages/nexarm-train/pyproject.toml` (`data` extra), plus `LEROBOT_COMMIT` in
+`nexarm_train/setup_remote.sh`, `lab13.py`, `backends/modal_train.py` and
+`backends/modal_serve.py`. `git grep 2f05d8f6` lists them all. Compare discovery, base classes, calibration format,
 motor units, camera and processor APIs and example schemas again. Rerun `uv lock`,
 installation and tests; check the checkpoint revision and statistics separately. Add
 the decisions to `PORTING_NOTES.md`. Only then repeat the human acceptance test:
@@ -334,8 +357,9 @@ teleoperation, ten episodes and the dataset visualizer.
 
 ## Cloud inference (FLUX 3 Action on vast.ai)
 
-`uv run cloud/deploy.py up` rents the cheapest RTX 5090, installs LeRobot with
-FLUX 3 Action following BFL's instructions, downloads the SO-101 model and exposes
-the API at `http://127.0.0.1:8000`. `uv run cloud/deploy.py down` stops the instance
-again. Requirements, workflow and API are described in
-[cloud/README.md](cloud/README.md).
+`uv run nexarm-vast up` rents the cheapest RTX 5090, installs LeRobot with
+FLUX 3 Action following BFL's instructions, downloads the SO-101 model, ships
+`nexarm-server` and exposes the API at `http://127.0.0.1:8000`. `uv run nexarm-vast down`
+stops the instance again. The laptop side is `uv run nexarm-client`. Requirements,
+workflow and API are described in [packages/nexarm-train/README.md](packages/nexarm-train/README.md);
+the Uni-Server variant is in `deploy/uni/`.
