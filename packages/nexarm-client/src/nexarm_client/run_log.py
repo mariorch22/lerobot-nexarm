@@ -33,8 +33,14 @@ def build_run_header(
     anchor_guard: bool = False,
     anchor_state_arm_limit: float | None = None,
     anchor_state_gripper_limit: float | None = None,
+    options: dict | None = None,
 ) -> dict:
-    """Build the single per-run provenance record written to the client JSONL log."""
+    """Build the single per-run provenance record written to the client JSONL log.
+
+    ``options`` holds the settings of the optional RL / Queens Kiss features (scene size, range guard,
+    full-plan check, camera guard, recording, home, port). It is a separate key so that ``cli`` keeps
+    exactly the fields it always had.
+    """
     return {
         "type": "run_header",
         "time": time.time(),
@@ -65,4 +71,5 @@ def build_run_header(
             "anchor_state_arm_limit": anchor_state_arm_limit,
             "anchor_state_gripper_limit": anchor_state_gripper_limit,
         },
+        "options": options,
     }

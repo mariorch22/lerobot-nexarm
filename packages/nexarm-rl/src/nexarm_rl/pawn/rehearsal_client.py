@@ -3,23 +3,20 @@
 Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py, only the helpers
 rl/check_deployment.py used).
 
-rl/check_deployment.py imported the old cloud/client.py as a module. nexarm_client covers the control
-loop (nexarm_client.loop.Client), the HTTP transport and the full-plan check (guards.check_plan), but
-not the joint-limits helpers, the /health description, the joint-frame check and the range guard.
-Those are copied here unchanged, and RehearsalClient adds the old plan checks (check_plan with the
-step and chunk-span limits, then the range guard) on top of nexarm_client's own guards, so the dress
-rehearsal rejects the same plans as the old client did.
+rl/check_deployment.py imported the old cloud/client.py as a module. The helpers it used now live in
+nexarm_client (guards.load_joint_limits / out_of_range, negotiation.server_health / describe_server /
+frame_mismatch, homing.load_start_pose) and are re-exported here under their old names.
+RehearsalClient adds the old plan checks (check_plan with the step and chunk-span limits, then the
+range guard) on top of nexarm_client's own guards, so the dress rehearsal rejects the same plans as
+the old client did.
 """
 
 from __future__ import annotations
 
-import http.client
-import json
-import urllib.request
-from pathlib import Path
-
-from nexarm_client.guards import check_plan
+from nexarm_client.guards import check_plan, load_joint_limits, out_of_range
+from nexarm_client.homing import load_start_pose
 from nexarm_client.loop import Client
+from nexarm_client.negotiation import describe_server, frame_mismatch, server_health
 from nexarm_client.transport import http_predict
 from nexarm_contract import JOINT_KEYS, JOINT_NAMES
 
@@ -35,77 +32,6 @@ __all__ = [
     "out_of_range",
     "server_health",
 ]
-
-
-def load_joint_limits(path: Path) -> dict[str, tuple[float, float]]:
-    """Joint ranges of the training data as written by cloud/make_joint_limits.py."""
-    joints = json.loads(path.read_text(encoding="utf-8"))["joints"]
-    return {name: (float(low), float(high)) for name, (low, high) in joints.items()}
-
-
-def load_start_pose(path: Path) -> list[float] | None:
-    """The training start pose written by cloud/make_joint_limits.py, in JOINT_NAMES order, if present."""
-    pose = json.loads(path.read_text(encoding="utf-8")).get("start_pose")
-    if not pose:
-        return None
-    return [float(pose[name]) for name in JOINT_NAMES]
-
-
-def out_of_range(
-    commands: list[list[float]], limits: dict[str, tuple[float, float]], margin: float
-) -> str | None:
-    """Describe the first arm command outside the training range plus margin, if any.
-
-    The jump guards only limit how fast the arm moves; a plan can still creep, a few degrees per
-    plan, into poses the model never saw and where it may hit itself. The gripper is not checked:
-    closing it fully is harmless and the plugin clips it to the calibrated range.
-    """
-    for step, command in enumerate(commands):
-        for name, target in zip(JOINT_NAMES, command, strict=True):
-            if name == "gripper" or name not in limits:
-                continue
-            low, high = limits[name]
-            if target < low - margin or target > high + margin:
-                return (
-                    f"step {step} {name}: target {target:.1f} outside training range "
-                    f"{low:.1f}..{high:.1f} (+-{margin:g})"
-                )
-    return None
-
-
-def server_health(url: str, timeout: float = 5.0) -> dict | None:
-    """The server's /health answer (status, model, joint frame), or None if it does not answer."""
-    try:
-        with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
-            answer = json.load(response)
-    except (OSError, ValueError, http.client.HTTPException):
-        return None
-    return answer if isinstance(answer, dict) else None
-
-
-def describe_server(health: dict | None) -> str:
-    if health is None:
-        return "Server: no answer on /health yet"
-    if "joint_map" not in health:
-        frame = "unknown (this server.py predates joint-frame support and never converts)"
-    else:
-        frame = health["joint_map"] or "robot frame (no conversion)"
-    return f"Server: {health.get('status')} on {health.get('model')}; joint frame: {frame}"
-
-
-def frame_mismatch(limits_path: Path, health: dict | None) -> str | None:
-    """Joint limits made from an SO-101-converted dataset need a server that converts; else a reason."""
-    if health is None or not limits_path.is_file():
-        return None
-    converted = json.loads(limits_path.read_text(encoding="utf-8")).get("converted_from")
-    if converted and not health.get("joint_map"):
-        return (
-            f"{limits_path} comes from an SO-101-converted dataset, but the server does not convert "
-            "the joint frame, so the model would see shoulder_lift, elbow_flex and gripper mirrored. "
-            "Serve the adapter trained on that dataset (galaxy.py up shows 'Joint frame: "
-            "so101_mapping.json ...'), or use joint limits made from the dataset of the adapter you serve."
-        )
-    return None
 
 
 class RehearsalClient(Client):

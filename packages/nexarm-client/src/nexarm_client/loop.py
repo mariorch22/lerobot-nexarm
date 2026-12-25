@@ -1,4 +1,10 @@
-"""The control loop: observe, request a plan, check it, execute it at 30 Hz, repeat."""
+"""The control loop: observe, request a plan, check it, execute it at 30 Hz, repeat.
+
+Optional parts for the RL / Queens Kiss policies (all off unless given, so F3A / Pi0.5 runs are
+unchanged): ``scene_size`` (the old client's cv2 image path), ``joint_limits`` (range guard),
+``step_*`` / ``chunk_*`` (the old client's full-plan check), ``camera_guard`` and ``recorder``
+(run recording). Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py, Client).
+"""
 
 import collections
 import json
@@ -13,10 +19,42 @@ from lerobot.utils.robot_utils import precise_sleep
 from nexarm_contract.so101_mapping import SO101Mapping
 from nexarm_contract.wire import HISTORY, PLAN_STEPS
 
-from .guards import ANCHOR_STATE_ARM_LIMIT, ANCHOR_STATE_GRIPPER_LIMIT, blend_commands, jump, plan_commands
-from .payload import encode_image, encode_request_body
+from .camera_guard import CameraGuard, stop_reason
+from .guards import (
+    ANCHOR_STATE_ARM_LIMIT,
+    ANCHOR_STATE_GRIPPER_LIMIT,
+    blend_commands,
+    check_plan,
+    jump,
+    out_of_range,
+    plan_commands,
+)
+from .payload import encode_image, encode_image_cv2, encode_request_body
+from .recording import RunRecorder
 from .robots import KEYS, robot_io_counters
 from .transport import parse_server_seconds
+
+SCENE_NATIVE = "native"  # scene_size value: send the scene image at camera resolution
+WRIST_SIZE = (256, 256)  # with scene_size the wrist image is always squashed to this (width, height)
+# Defaults of the old client's full-plan check (guards.check_plan), used for unset limits.
+SRC_PLAN_CHECK_DEFAULTS = {
+    "step_arm_jump": 10.0,
+    "step_gripper_jump": 25.0,
+    "chunk_arm_span": 45.0,
+    "chunk_gripper_span": 60.0,
+}
+
+
+def _validate_scene_size(scene_size) -> tuple[int, int] | str | None:
+    if scene_size is None or scene_size == SCENE_NATIVE:
+        return scene_size
+    if (
+        isinstance(scene_size, tuple | list)
+        and len(scene_size) == 2
+        and all(type(v) is int and v > 0 for v in scene_size)
+    ):
+        return (scene_size[0], scene_size[1])
+    raise ValueError(f"scene_size must be None, '{SCENE_NATIVE}' or (width, height), got {scene_size!r}")
 
 
 class Client:
@@ -44,7 +82,30 @@ class Client:
         anchor_guard: bool = False,
         anchor_state_arm_limit: float = ANCHOR_STATE_ARM_LIMIT,
         anchor_state_gripper_limit: float = ANCHOR_STATE_GRIPPER_LIMIT,
+        scene_size: tuple[int, int] | str | None = None,
+        joint_limits: dict[str, tuple[float, float]] | None = None,
+        range_margin: float = 5.0,
+        step_arm_jump: float | None = None,
+        step_gripper_jump: float | None = None,
+        chunk_arm_span: float | None = None,
+        chunk_gripper_span: float | None = None,
+        camera_guard: CameraGuard | None = None,
+        recorder: RunRecorder | None = None,
     ):
+        """Arguments after ``anchor_state_gripper_limit`` are off by default:
+
+        - ``scene_size``: None keeps the default image path (``resize_images``, ``resize_for_flux3``).
+          ``"native"`` or ``(width, height)`` switches BOTH cameras to the old client's path
+          (``payload.encode_image_cv2``, cv2.INTER_AREA): the scene at that size or native, the wrist
+          squashed to 256x256. ``resize_images`` is then ignored.
+        - ``joint_limits`` / ``range_margin``: reject a plan whose arm commands leave the training
+          range by more than the margin (``guards.out_of_range``, gripper not checked).
+        - ``step_*`` / ``chunk_*``: if any is set, every plan also goes through ``guards.check_plan``
+          with the old client's defaults (10 / 25 / 45 / 60) for the unset ones; 0 disables one limit.
+        - ``camera_guard``: stop the run, sending nothing more, once the guard reports a failed camera.
+        - ``recorder``: record every tick's JPEGs (encoded at observe time), full plans, rejections and
+          the stop reason (``recording.RunRecorder``).
+        """
         if (
             mapping is not None
             and getattr(getattr(robot, "config", None), "so101_mapping_path", None) is not None
@@ -96,25 +157,74 @@ class Client:
         self.anchor_state_arm_limit = anchor_state_arm_limit
         self.anchor_state_gripper_limit = anchor_state_gripper_limit
         self.last_sent = None  # last command sent, NexArm units; None until the first send
+        self.scene_size = _validate_scene_size(scene_size)
+        if range_margin is None or not math.isfinite(range_margin) or range_margin < 0:
+            raise ValueError(f"range_margin must be finite and >= 0, got {range_margin}")
+        self.joint_limits = joint_limits
+        self.range_margin = range_margin
+        given_limits = {
+            "step_arm_jump": step_arm_jump,
+            "step_gripper_jump": step_gripper_jump,
+            "chunk_arm_span": chunk_arm_span,
+            "chunk_gripper_span": chunk_gripper_span,
+        }
+        for name, value in given_limits.items():
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise ValueError(f"{name} must be finite and >= 0, got {value}")
+        # None: the full-plan check is off (default). Otherwise the four check_plan limits.
+        self.plan_check_limits: dict[str, float] | None = (
+            {
+                name: SRC_PLAN_CHECK_DEFAULTS[name] if value is None else float(value)
+                for name, value in given_limits.items()
+            }
+            if any(value is not None for value in given_limits.values())
+            else None
+        )
+        self.camera_guard = camera_guard
+        self.camera_problem: str | None = None  # set by observe(), ends the run
+        self.recorder = recorder
 
     def observe(self) -> list[float]:
         """Read the arm and both cameras and remember this tick for the next plan.
 
         Raw RGB arrays are stored here; resize and JPEG encoding happen lazily in
         ``_build_request_frames`` right before sending a ``/predict`` request.
+        With a ``recorder`` both images are encoded here, once per tick, so that the recording holds
+        exactly the JPEGs a later request sends. With a ``camera_guard`` the raw images are checked.
         """
         observation = self.robot.get_observation()
         state_nexarm = [float(observation[key]) for key in KEYS]
         model_state = self.mapping.forward_vector(state_nexarm) if self.mapping is not None else state_nexarm
-        self.frames.append(
-            {
-                "image_scene_rgb": np.asarray(observation["scene"]).copy(),
-                "image_wrist_rgb": np.asarray(observation["wrist"]).copy(),
-                "state": model_state,
-                "last_command": self.last_command,
-            }
-        )
+        if self.camera_guard is not None and self.camera_problem is None:
+            images = {name: np.asarray(observation[name]) for name in ("scene", "wrist")}
+            self.camera_problem = self.camera_guard.update(images, time.perf_counter())
+        frame = {
+            "image_scene_rgb": np.asarray(observation["scene"]).copy(),
+            "image_wrist_rgb": np.asarray(observation["wrist"]).copy(),
+            "state": model_state,
+            "last_command": self.last_command,
+        }
+        if self.recorder is not None:
+            frame["image_scene"] = self._encode(frame["image_scene_rgb"], "scene")
+            frame["image_wrist"] = self._encode(frame["image_wrist_rgb"], "wrist")
+            frame["tick"] = self.recorder.add_tick(
+                {"scene": frame["image_scene"], "wrist": frame["image_wrist"]},
+                model_state,
+                self.last_command,
+            )
+        self.frames.append(frame)
         return state_nexarm
+
+    def _encode(self, rgb: np.ndarray, camera: str) -> str:
+        """Base64 JPEG of one camera image as it goes into a request."""
+        if self.scene_size is None:
+            return encode_image(rgb, self.jpeg_quality, resize=self.resize_images)
+        # The old client's path: scene at scene_size (or native), wrist always squashed to 256x256.
+        if camera == "scene":
+            size = None if self.scene_size == SCENE_NATIVE else self.scene_size
+        else:
+            size = WRIST_SIZE
+        return encode_image_cv2(rgb, self.jpeg_quality, size)
 
     def _build_request_frames(self, raw_frames: list[dict]) -> list[dict]:
         """JPEG-encode raw observation ticks, sending only snapshot images when enabled."""
@@ -130,12 +240,11 @@ class Client:
         for idx, frame in enumerate(raw_frames):
             item = {"state": frame["state"], "last_command": frame["last_command"]}
             if idx in keep_images:
-                item["image_scene"] = encode_image(
-                    frame["image_scene_rgb"], self.jpeg_quality, resize=self.resize_images
-                )
-                item["image_wrist"] = encode_image(
-                    frame["image_wrist_rgb"], self.jpeg_quality, resize=self.resize_images
-                )
+                for camera in ("scene", "wrist"):
+                    cached = frame.get(f"image_{camera}")  # encoded at observe time when recording
+                    item[f"image_{camera}"] = (
+                        cached if cached is not None else self._encode(frame[f"image_{camera}_rgb"], camera)
+                    )
             encoded.append(item)
         return encoded
 
@@ -168,8 +277,47 @@ class Client:
             previous = command
         return None
 
+    def extra_plan_problem(self, state: list[float], commands: list[list[float]]) -> tuple[str, str] | None:
+        """The optional checks after ``plan_problem``: ``(guard name, problem)`` or None.
+
+        Full-plan check (only when step/chunk limits were given), then the range guard (only with
+        ``joint_limits``), in the old client's order. ``commands`` are in the robot frame.
+        """
+        if self.plan_check_limits is not None:
+            problem = check_plan(state, commands, self.arm_jump, self.gripper_jump, **self.plan_check_limits)
+            if problem:
+                return "jump guard", problem
+        if self.joint_limits:
+            problem = out_of_range(commands, self.joint_limits, self.range_margin)
+            if problem:
+                return "range guard", problem
+        return None
+
+    def _camera_stop(self, plan: int) -> str:
+        """No further command is sent, so the servos hold the last one."""
+        self.log(time=time.time(), plan=plan, stopped="camera guard", problem=self.camera_problem)
+        return stop_reason(self.camera_problem)
+
+    def _history_ticks(self, raw_frames: list[dict]) -> list[int]:
+        return [frame["tick"] for frame in raw_frames if "tick" in frame]
+
     def run(self, duration: float | None = None, *, max_plans: int | None = None) -> str:
-        """Plan and execute until something stops the loop; return the reason."""
+        """Plan and execute until something stops the loop; return the reason.
+
+        With a recorder the buffered ticks are flushed and the stop reason is recorded also after
+        Ctrl+C or an exception (which is re-raised).
+        """
+        try:
+            reason = self._run(duration, max_plans=max_plans)
+        except BaseException as exc:
+            if self.recorder is not None:
+                self.recorder.stop("Ctrl+C" if isinstance(exc, KeyboardInterrupt) else f"error: {exc!r}")
+            raise
+        if self.recorder is not None:
+            self.recorder.stop(reason)
+        return reason
+
+    def _run(self, duration: float | None, *, max_plans: int | None) -> str:
         end = None if duration is None else time.perf_counter() + duration
         state = self.observe()
         plan = 0
@@ -183,6 +331,10 @@ class Client:
         overlap_tail: list[list[float]] = []
         try:
             while end is None or time.perf_counter() < end:
+                if self.camera_problem:
+                    return self._camera_stop(plan)
+                if self.recorder is not None:
+                    self.recorder.flush()  # the arm is not moving now; disk writes cannot delay commands
                 plan += 1
                 if pending is not None:
                     req = pending
@@ -190,9 +342,12 @@ class Client:
                     frames = req["frames"]
                     payload_bytes = req["payload_bytes"]
                     skip = req["executed_since_submit"]
+                    history_ticks = req["history_ticks"]
                 else:
                     req = None
-                    frames = self._build_request_frames(list(self.frames))
+                    raw_frames = list(self.frames)
+                    history_ticks = self._history_ticks(raw_frames)
+                    frames = self._build_request_frames(raw_frames)
                     payload_bytes = len(encode_request_body(self.task, frames))
                     skip = 0
 
@@ -231,9 +386,24 @@ class Client:
                 except (ValueError, OverflowError) as exc:
                     latency = time.perf_counter() - start
                     self.log(**entry, executed=False, latency_s=latency, error=str(exc))
+                    if self.recorder is not None:
+                        self.recorder.add_rejection(plan, "invalid server plan", str(exc))
                     return f"invalid server plan: {exc}"
                 server_s = parse_server_seconds(answer)
                 network_s = max(0.0, latency - server_s) if server_s is not None else None
+                if self.recorder is not None:
+                    # The full plan as received (model frame, before prefetch skip and blending).
+                    self.recorder.add_plan(
+                        plan,
+                        task=self.task,
+                        executed=self.execute,
+                        latency_s=latency,
+                        server_s=server_s,
+                        history_ticks=history_ticks,
+                        state=state,
+                        commands=answer["commands"],
+                        **({"skipped_steps": skip} if self.prefetch_steps > 0 else {}),
+                    )
                 if self.mapping is not None:
                     entry.update(first_so101=commands_model[0], last_so101=commands_model[-1])
                     commands = [self.mapping.inverse_vector(cmd, clamp=True) for cmd in commands_model]
@@ -274,12 +444,26 @@ class Client:
                     drift = jump(state, fresh_state, self.arm_jump, self.gripper_jump)
                 if drift:
                     self.log(**entry, executed=False, sent_commands=0, phase="state_changed", error=drift)
+                    if self.recorder is not None:
+                        self.recorder.add_rejection(plan, "fresh state check", drift, fresh=fresh_state)
                     return f"plan {plan} rejected: measured state changed during inference: {drift}"
                 state = fresh_state
                 problem = self.plan_problem(state, commands)
                 if problem:
                     self.log(**entry, executed=False, sent_commands=0, error=problem)
+                    if self.recorder is not None:
+                        self.recorder.add_rejection(plan, "jump guard", problem)
                     return f"jump guard rejected plan {plan}: {problem}"
+                if rejection := self.extra_plan_problem(state, commands):
+                    guard, problem = rejection
+                    self.log(**entry, executed=False, sent_commands=0, rejected=guard, error=problem)
+                    if self.recorder is not None:
+                        self.recorder.add_rejection(plan, guard, problem)
+                    return f"{guard} rejected plan {plan}: {problem}"
+                if self.recorder is not None:
+                    self.recorder.set_plan(plan)  # ticks from here on belong to this plan
+                if self.camera_problem:
+                    return self._camera_stop(plan)
 
                 reserve = (
                     self.blend_steps
@@ -323,10 +507,13 @@ class Client:
                         )
                     precise_sleep(max(0.0, chunk_start + (step + 1) / self.fps - time.perf_counter()))
                     state = self.observe()
+                    if self.camera_problem:
+                        break  # send nothing more; the stop follows after this plan is logged
                     if pending is not None:
                         pending["executed_since_submit"] += 1
                     elif prefetch_trigger is not None and step == prefetch_trigger:
-                        next_frames = self._build_request_frames(list(self.frames))
+                        next_raw = list(self.frames)
+                        next_frames = self._build_request_frames(next_raw)
                         next_payload_bytes = len(encode_request_body(self.task, next_frames))
                         future = executor.submit(_call_predict, self.task, next_frames)
                         pending = {
@@ -334,6 +521,7 @@ class Client:
                             "frames": next_frames,
                             "payload_bytes": next_payload_bytes,
                             "executed_since_submit": 0,
+                            "history_ticks": self._history_ticks(next_raw),
                         }
                 overlap_tail = next_tail if done == len(exec_commands) else []
                 sent_count = done if self.execute else 0
@@ -355,6 +543,8 @@ class Client:
                 )
                 if any(io_delta.values()):
                     print(f"plan {plan}: serial bus problems during execution: {io_delta}", flush=True)
+                if self.camera_problem:
+                    return self._camera_stop(plan)
                 if max_plans is not None and plan >= max_plans and done == len(exec_commands):
                     return "plan limit reached"
             return "duration reached"

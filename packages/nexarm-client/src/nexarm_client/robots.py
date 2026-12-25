@@ -46,8 +46,11 @@ class FakeRobot:
         return action
 
 
-def load_follower(config_path: Path):
-    """Build the follower from the `robot` section of a LeRobot YAML. Opens no hardware yet."""
+def load_follower(config_path: Path, port: str | None = None):
+    """Build the follower from the `robot` section of a LeRobot YAML. Opens no hardware yet.
+
+    ``port`` (``--port``) overrides ``robot.port`` of the YAML, e.g. ``COM10``.
+    """
     import draccus
     from draccus.cfgparsing import load_config
     from lerobot.cameras.opencv import OpenCVCameraConfig  # noqa: F401 (registers the camera type)
@@ -58,6 +61,8 @@ def load_follower(config_path: Path):
 
     with config_path.open(encoding="utf-8") as stream:
         config = draccus.decode(RobotConfig, load_config(stream, file=config_path)["robot"])
+    if port:
+        config.port = port
     missing = {"scene", "wrist"} - set(config.cameras)
     if missing:
         raise ValueError(f"{config_path}: robot.cameras must define 'scene' and 'wrist', missing {missing}")

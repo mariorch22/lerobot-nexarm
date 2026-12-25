@@ -28,6 +28,7 @@ nexarm-diagnose = "nexarm_client.diagnose:main"
 nexarm-align-camera = "nexarm_client.align_camera:main"
 nexarm-lab13-rollout = "nexarm_client.lab13_rollout:main"
 nexarm-sim-web = "nexarm_client.sim_web:main"
+nexarm-review-run = "nexarm_client.review_run:main"
 
 [tool.uv.sources]
 nexarm-sim = { workspace = true }
