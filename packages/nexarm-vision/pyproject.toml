@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-vision"
+version = "0.1.0"
+description = "King detection for Queens Kiss: board-camera geometry, Multi48 network, training, evaluation and capture tools"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    "nexarm-sim",
+    "numpy",
+    "pillow",
+    "pyyaml>=6",
+    "timm>=1.0",
+    "torch",
+    "opencv-python-headless",
+    "av",
+    "pyarrow",
+    "pandas",
+]
+
+[project.optional-dependencies]
+yolo = ["ultralytics>=8"]
+
+[project.scripts]
+nexarm-vision-calibrate-board-camera = "nexarm_vision.tools.calibrate_board_camera:main"
+nexarm-vision-capture-king = "nexarm_vision.tools.capture_king:main"
+nexarm-vision-extract-run-frames = "nexarm_vision.tools.extract_run_frames:main"
+nexarm-vision-fit-scene-camera = "nexarm_vision.tools.fit_scene_camera:main"
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+nexarm-sim = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.npz", "*.toml", "*.xml", "*.html"]
+# configs/ has no __init__.py, so list its files explicitly (else wheels would miss them).
+nexarm_vision = ["configs/*.json"]
