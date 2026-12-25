@@ -8,9 +8,8 @@ import pytest
 
 
 @pytest.fixture
-def lab13(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module("cloud.lab13")
+def lab13():
+    return importlib.import_module("nexarm_train.lab13")
 
 
 def test_lab13_rents_cheapest_4090_with_separate_label(lab13, tmp_path, monkeypatch):

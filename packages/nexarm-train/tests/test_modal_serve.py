@@ -1,4 +1,4 @@
-"""Tests for cloud/modal_serve.py without Modal account, GPU, or Hugging Face network."""
+"""Tests for the Modal serving backend without Modal account, GPU, or Hugging Face network."""
 
 import importlib.util
 import sys
@@ -8,7 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-CLOUD = Path(__file__).resolve().parents[1] / "cloud"
+import nexarm_train
+from nexarm_train import recipes
+
+BACKENDS = Path(nexarm_train.__file__).resolve().parent / "backends"
 
 
 def _make_fake_modal():
@@ -25,7 +28,7 @@ def _make_fake_modal():
         def run_commands(self, *args, **kwargs):
             return self
 
-        def add_local_file(self, *args, **kwargs):
+        def add_local_python_source(self, *args, **kwargs):
             return self
 
     class FakeVolume:
@@ -58,7 +61,7 @@ def load_modal_serve():
     previous = sys.modules.get("modal")
     sys.modules["modal"] = fake_modal
     try:
-        spec = importlib.util.spec_from_file_location("cloud_modal_serve", CLOUD / "modal_serve.py")
+        spec = importlib.util.spec_from_file_location("nexarm_modal_serve", BACKENDS / "modal_serve.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
@@ -73,14 +76,10 @@ modal_serve = load_modal_serve()
 
 
 def test_modal_serve_pins_match_modal_train_and_setup_remote():
-    if str(CLOUD) not in sys.path:
-        sys.path.insert(0, str(CLOUD))
-    import lora_common
-
-    expected_marker = lora_common.setup_marker_path(modal_serve.WORKSPACE, CLOUD / "setup_remote.sh")
+    expected_marker = recipes.setup_marker_path(modal_serve.WORKSPACE)
     assert expected_marker == f"{modal_serve.WORKSPACE}/{modal_serve.MARKER_NAME}"
 
-    train_source = (CLOUD / "modal_train.py").read_text(encoding="utf-8")
+    train_source = (BACKENDS / "modal_train.py").read_text(encoding="utf-8")
     assert f'LEROBOT_COMMIT = "{modal_serve.LEROBOT_COMMIT}"' in train_source
     assert f'POLICY_REVISION = "{modal_serve.POLICY_REVISION}"' in train_source
     assert f'ENCODER_REVISION = "{modal_serve.ENCODER_REVISION}"' in train_source
@@ -225,10 +224,8 @@ def test_flux3_server_lifecycle_loads_model_pops_hf_token_and_creates_app(tmp_pa
         recorded["app_args"] = (load_model(), eager, api_token)
         return "fake-fastapi-app"
 
-    fake_server = types.ModuleType("server")
-    fake_server.Flux3Model = FakeFlux3Model
-    fake_server.create_app = fake_create_app
-    monkeypatch.setitem(sys.modules, "server", fake_server)
+    monkeypatch.setattr("nexarm_server.models.Flux3Model", FakeFlux3Model)
+    monkeypatch.setattr("nexarm_server.app.create_app", fake_create_app)
 
     modal_serve.volume.commits = 0
     srv = modal_serve.Flux3Server()

@@ -1,8 +1,7 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["vastai>=1.11,<2", "python-dotenv>=1,<2"]
-# ///
-"""Run Lab13 ACT training on a rented RTX 4090. Uses cloud/.env and its SSH key."""
+"""Run Lab13 ACT training on a rented RTX 4090 (coursework, independent of F3A).
+
+Uses the vast.ai backend, the repository-root .env and its SSH key: ``uv run nexarm-lab13 ...``.
+"""
 
 import argparse
 import math
@@ -10,14 +9,11 @@ import re
 import shlex
 from pathlib import Path
 
-if __package__:
-    from . import deploy
-else:
-    import deploy
+from .backends import vast as deploy
 
 DATASET_REPO_ID = "mario/nexarm_pick_lab13_20261126_162957"
 DEFAULT_DATASET = Path.home() / ".cache" / "huggingface" / "lerobot" / DATASET_REPO_ID
-OUTPUTS = deploy.HERE.parent / "outputs" / "lab13"
+OUTPUTS = Path("outputs/lab13")  # relative to the repository root
 REMOTE_WORKSPACE = "/workspace/lab13"
 REMOTE_DATA = f"{REMOTE_WORKSPACE}/data"
 DEFAULT_RUN = "nexarm_act"
@@ -104,7 +100,7 @@ def train_script(dataset_name: str, run: str, updates: int, batch_size: int) -> 
 
 class Lab13Deployment(deploy.Deployment):
     label = "nexarm-lab13-act"
-    script = "cloud/lab13.py"
+    script = "nexarm-lab13"
     image = "vastai/base-image:cuda-12.8.1-cudnn-devel-ubuntu22.04"
     disk_gb = 40
     offer_query = {
@@ -124,7 +120,7 @@ class Lab13Deployment(deploy.Deployment):
         instance = self.connect(max_price)
         try:
             if self.ssh(f"tmux has-session -t ={SESSION}", check=False, quiet=True) == 0:
-                deploy.fail("Lab13 training is already running. Use `cloud/lab13.py logs`.")
+                deploy.fail("Lab13 training is already running. Use `nexarm-lab13 logs`.")
             if self.remote_directory_exists(f"{REMOTE_WORKSPACE}/runs/{run}"):
                 deploy.fail(f"run {run!r} already exists; choose another --run")
             self.upload("lab13-setup.sh", SETUP.encode())
@@ -145,13 +141,13 @@ class Lab13Deployment(deploy.Deployment):
         try:
             self.ssh(f"tail -n 40 {'-f ' if running else ''}{LOG}")
         except KeyboardInterrupt:
-            print("\nStopped watching. Check `cloud/lab13.py status` for the instance.")
+            print("\nStopped watching. Check `nexarm-lab13 status` for the instance.")
 
     def fetch_checkpoint(self, run: str):
         self.connect(None)
         checkpoint = f"{REMOTE_WORKSPACE}/runs/{run}/checkpoints/last"
         if not self.remote_directory_exists(f"{checkpoint}/pretrained_model"):
-            deploy.fail(f"run {run!r} has no saved checkpoint yet. Check `cloud/lab13.py logs`.")
+            deploy.fail(f"run {run!r} has no saved checkpoint yet. Check `nexarm-lab13 logs`.")
         local = OUTPUTS / run
         self.download(checkpoint, "pretrained_model", local)
         print(f"Checkpoint saved to {local / 'pretrained_model'}.")

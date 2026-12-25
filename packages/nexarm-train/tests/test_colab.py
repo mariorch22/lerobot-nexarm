@@ -1,26 +1,13 @@
 """Tests for shared LoRA helpers and the Google Colab CLI runner without GPU, Colab or network."""
 
-import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-CLOUD = Path(__file__).resolve().parents[1] / "cloud"
-
-
-def load(name: str):
-    if str(CLOUD) not in sys.path:
-        sys.path.insert(0, str(CLOUD))
-    spec = importlib.util.spec_from_file_location(f"cloud_{name}", CLOUD / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-lora_common = load("lora_common")
-colab_mod = load("colab")
+from nexarm_train import recipes as lora_common
+from nexarm_train.backends import colab as colab_mod
 
 
 class FakePopen:
@@ -794,7 +781,7 @@ def test_colab_attach_ctrl_c_restarts_kernel_to_clear_orphaned_cell(monkeypatch,
     assert not any(c[0] == "stop" for c in calls)
     out = capsys.readouterr().out
     assert "idle" in out and "reclaim" in out
-    assert "python3 cloud/colab.py attach --session nexarm-f3a --run chess" in out
+    assert "nexarm-colab attach --session nexarm-f3a --run chess" in out
 
 
 def test_colab_main_stop_after_on_pid_dead(monkeypatch):

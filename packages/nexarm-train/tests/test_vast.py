@@ -1,28 +1,16 @@
-"""Cloud bridge logic without GPU, vast.ai, SSH or model weights."""
+"""vast.ai backend logic without GPU, vast.ai, SSH or model weights."""
 
-import base64
 import hashlib
-import importlib.util
 import io
-import json
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
-from PIL import Image
 
-CLOUD = Path(__file__).resolve().parents[1] / "cloud"
+from nexarm_train import recipes
+from nexarm_train.backends import vast as deploy
 
-
-def load(name: str):
-    spec = importlib.util.spec_from_file_location(f"cloud_{name}", CLOUD / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-deploy = load("deploy")
+SERVER_MARKER = f"{deploy.REMOTE_PKGS}/nexarm_server/__init__.py"
 
 
 def test_cheapest_offer_is_chosen_and_price_limit_applies():
@@ -77,16 +65,16 @@ def test_ssh_upload_can_use_an_explicit_client_without_a_terminal(monkeypatch):
         if command.startswith("if [ -f "):
             return SimpleNamespace(returncode=0, stdout=b"0\n")
         if command.startswith("dd "):
-            assert stdin.read() == (CLOUD / "server.py").read_bytes().replace(b"\r\n", b"\n")
+            assert stdin.read() == recipes.SETUP_SCRIPT.read_bytes().replace(b"\r\n", b"\n")
         elif command.startswith("printf "):
             assert " | sha256sum -c - && mv -T -- " in command
-            assert command.endswith(" /workspace/server.py")
+            assert command.endswith(" /workspace/setup_remote.sh")
         else:
             assert command == "mkdir -p -- /workspace"
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(deploy.subprocess, "run", run)
-    deployment.upload("server.py")
+    deployment.upload("setup_remote.sh")
 
 
 def test_train_reuses_existing_setup_without_renting_or_uploading_setup_scripts(tmp_path, monkeypatch):
@@ -247,54 +235,6 @@ def test_upload_resumes_at_remote_byte_offset_and_verifies_before_install(tmp_pa
         assert archive.extractfile("dataset/meta/info.json").read() == b"{}"
 
 
-def jpeg(color) -> str:
-    stream = io.BytesIO()
-    Image.new("RGB", (64, 48), color).save(stream, format="JPEG")
-    return base64.b64encode(stream.getvalue()).decode()
-
-
-@pytest.fixture(scope="module")
-def server():
-    pytest.importorskip("fastapi", reason="run with: uv run --with fastapi --with httpx pytest")
-    return load("server")
-
-
-def test_image_decoding_and_history_padding(server):
-    image = server.decode_image(jpeg((255, 0, 0)))
-    assert image.shape == (3, 48, 64) and image.dtype == np.float32
-    assert image[0].mean() > 0.9 and image[1].mean() < 0.1  # RGB order, range 0..1
-
-    frames = [server.Frame(image_scene="a", image_wrist="b", state=[float(i)] * 6) for i in range(3)]
-    padded = server.pad_frames(frames, 8)
-    assert [f.state[0] for f in padded] == [0, 0, 0, 0, 0, 0, 1, 2]  # oldest repeated in front
-    assert [f.state[0] for f in server.pad_frames(frames * 4, 8)] == [1, 2, 0, 1, 2, 0, 1, 2]
-
-
-def test_sweep_mock_moves_in_small_steps_from_the_measured_state(server):
-    state = [0.0, 0.0, 0.0, 0.0, 0.0, 50.0]
-    frame = server.Frame(image_scene="a", image_wrist="b", state=state)
-    commands = server.SweepModel().predict(server.PredictRequest(task="x", frames=[frame]))
-    assert len(commands) == 32
-    steps = np.abs(np.diff([state, *commands], axis=0))
-    assert steps[:, :5].max() <= 0.5 and steps[:, 5].max() <= 3.0  # no jump, also not on the first command
-    assert steps.sum() > 10  # it really moves
-
-
-def test_mock_server_returns_32_commands(server):
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    client = TestClient(server.create_app(server.MockModel))
-    while client.get("/health").json()["status"] == "loading":
-        pass
-    state = [1.0, 2.0, 3.0, 4.0, 5.0, 50.0]
-    frame = {"image_scene": jpeg((0, 0, 0)), "image_wrist": jpeg((0, 0, 0)), "state": state}
-    response = client.post("/predict", json={"task": "pick up the blue block", "frames": [frame]})
-    assert response.status_code == 200
-    assert response.json()["commands"] == [state] * 32
-    assert client.post("/predict", json={"task": "x", "frames": []}).status_code == 422
-
-
 # ---------------------------------------------------------------------------
 # Connectivity preflight tests
 # ---------------------------------------------------------------------------
@@ -378,7 +318,7 @@ def test_rent_filters_blocklisted_machines(monkeypatch):
 def test_connect_retry_on_preflight_failure(monkeypatch):
     deployment = object.__new__(deploy.Deployment)
     deployment.label = "test-label"
-    deployment.script = "cloud/deploy.py"
+    deployment.script = "nexarm-vast"
     key_dir = deploy.Path("/tmp/fake-key")
     deployment.key = key_dir
 
@@ -436,7 +376,7 @@ def test_connect_retry_on_preflight_failure(monkeypatch):
 def test_connect_gives_up_after_max_attempts(monkeypatch):
     deployment = object.__new__(deploy.Deployment)
     deployment.label = "test-label"
-    deployment.script = "cloud/deploy.py"
+    deployment.script = "nexarm-vast"
     key_dir = deploy.Path("/tmp/fake-key")
     deployment.key = key_dir
 
@@ -482,7 +422,7 @@ def test_connect_gives_up_after_max_attempts(monkeypatch):
 def test_connect_reuse_preflight_failure_hint(monkeypatch):
     deployment = object.__new__(deploy.Deployment)
     deployment.label = "test-label"
-    deployment.script = "cloud/deploy.py"
+    deployment.script = "nexarm-vast"
     key_dir = deploy.Path("/tmp/fake-key")
     deployment.key = key_dir
 
@@ -589,8 +529,8 @@ def _mock_tunnel_and_health(monkeypatch):
 
 
 def test_setup_marker_path_matches_setup_remote_sh():
-    marker = deploy.lora_common.setup_marker_path("/workspace", CLOUD / "setup_remote.sh")
-    script = (CLOUD / "setup_remote.sh").read_text(encoding="utf-8")
+    marker = deploy.lora_common.setup_marker_path("/workspace", recipes.SETUP_SCRIPT)
+    script = (recipes.SETUP_SCRIPT).read_text(encoding="utf-8")
     assert marker.startswith("/workspace/.setup_done_")
     parts = marker.removeprefix("/workspace/.setup_done_").split("_")
     assert len(parts) == 3
@@ -641,9 +581,9 @@ def test_adapter_download_script_variants_and_validation():
 def test_up_adapter_remote_skips_upload_and_setup_when_marker_exists(monkeypatch):
     deployment = object.__new__(deploy.Deployment)
     deployment.host, deployment.port, deployment.key = "ssh.example.test", 22, Path("test-key")
-    marker = deploy.lora_common.setup_marker_path("/workspace", CLOUD / "setup_remote.sh")
+    marker = deploy.lora_common.setup_marker_path("/workspace", recipes.SETUP_SCRIPT)
     remote_dir = "/workspace/adapters/pretrained_model"
-    existing_files = {f"{remote_dir}/adapter_config.json", marker, "/workspace/server.py"}
+    existing_files = {f"{remote_dir}/adapter_config.json", marker, SERVER_MARKER}
 
     connect_calls = []
     ssh_calls = []
@@ -697,7 +637,7 @@ def test_up_adapter_remote_fails_when_adapter_config_missing(monkeypatch):
 def test_up_adapter_repo_restart_skips_setup_and_pipes_token_via_stdin(monkeypatch):
     deployment = object.__new__(deploy.Deployment)
     deployment.host, deployment.port, deployment.key = "ssh.example.test", 22, Path("test-key")
-    marker = deploy.lora_common.setup_marker_path("/workspace", CLOUD / "setup_remote.sh")
+    marker = deploy.lora_common.setup_marker_path("/workspace", recipes.SETUP_SCRIPT)
     token = "hf_super_secret_token_123"
     monkeypatch.setenv("HF_TOKEN", token)
 
@@ -718,9 +658,7 @@ def test_up_adapter_repo_restart_skips_setup_and_pipes_token_via_stdin(monkeypat
         lambda max_price, **kw: connect_calls.append((max_price, kw)) or inst,
     )
     monkeypatch.setattr(deployment, "setup", lambda *a, **kw: pytest.fail("setup must be skipped via marker"))
-    monkeypatch.setattr(
-        deployment, "remote_file_exists", lambda path: path in {marker, "/workspace/server.py"}
-    )
+    monkeypatch.setattr(deployment, "remote_file_exists", lambda path: path in {marker, SERVER_MARKER})
     monkeypatch.setattr(deployment, "upload", lambda name, content=None: uploads.append((name, content)))
 
     def ssh(command, **kwargs):
@@ -836,274 +774,3 @@ def test_up_rejects_conflicting_adapter_options(monkeypatch, tmp_path):
             step=1000,
             adapter_remote="/workspace/adapters/pretrained_model",
         )
-
-
-def test_server_eager_mode_and_bearer_auth(server):
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    api = TestClient(server.create_app(server.MockModel, eager=True, api_token="topsecret"))
-    health = api.get("/health")
-    assert health.status_code == 200
-    assert health.json()["status"] == "ready"
-
-    state = [1.0, 2.0, 3.0, 4.0, 5.0, 50.0]
-    payload = {
-        "task": "x",
-        "frames": [{"image_scene": jpeg((0, 0, 0)), "image_wrist": jpeg((0, 0, 0)), "state": state}],
-    }
-    assert api.post("/predict", json=payload).status_code == 401
-    assert api.post("/predict", json=payload, headers={"Authorization": "Bearer wrong"}).status_code == 401
-    ok = api.post("/predict", json=payload, headers={"Authorization": "Bearer topsecret"})
-    assert ok.status_code == 200
-    assert ok.json()["commands"] == [state] * 32
-
-
-def test_snapshot_indices_and_reconstruct_image_stack(server):
-    assert server.snapshot_indices(8, 2) == [0, 7]
-    assert server.snapshot_indices(8, 1) == [7]
-    assert server.snapshot_indices(8, 3) == [0, 4, 7]
-    assert server.snapshot_indices(8, 8) == [0, 1, 2, 3, 4, 5, 6, 7]
-    with pytest.raises(ValueError):
-        server.snapshot_indices(0, 1)
-    with pytest.raises(ValueError):
-        server.snapshot_indices(8, 0)
-
-    red = jpeg((255, 0, 0))
-    green = jpeg((0, 255, 0))
-    blue = jpeg((0, 0, 255))
-    full_frames = [
-        server.Frame(
-            image_scene=red if i == 0 else (blue if i == 7 else green),
-            image_wrist=red if i == 0 else (blue if i == 7 else green),
-            state=[float(i)] * 6,
-        )
-        for i in range(8)
-    ]
-    reduced_frames = [
-        server.Frame(
-            image_scene=red if i == 0 else (blue if i == 7 else None),
-            image_wrist=red if i == 0 else (blue if i == 7 else None),
-            state=[float(i)] * 6,
-        )
-        for i in range(8)
-    ]
-    full_stack = server.reconstruct_image_stack(full_frames, "image_scene", [0, 7])
-    reduced_stack = server.reconstruct_image_stack(reduced_frames, "image_scene", [0, 7])
-    assert full_stack.shape == reduced_stack.shape == (8, 3, 48, 64)
-    assert np.array_equal(full_stack[[0, 7]], reduced_stack[[0, 7]])
-
-    missing = [server.Frame(image_scene=None, image_wrist=None, state=[0.0] * 6) for _ in range(8)]
-    with pytest.raises(ValueError, match="missing image_scene at required snapshot index 0"):
-        server.reconstruct_image_stack(missing, "image_scene", [0, 7])
-
-
-def test_health_exposes_snapshot_metadata_and_predict_maps_value_error_to_422(server):
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    class StrictSnapshotModel:
-        name = "strict"
-        policy_type = "flux3"
-        n_obs_steps = 8
-        history_snapshots = 2
-        image_indices = [0, 7]
-        n_action_steps = 32
-
-        def predict(self, request):
-            frames = server.pad_frames(request.frames, self.n_obs_steps)
-            server.reconstruct_image_stack(frames, "image_scene", self.image_indices)
-            return [list(frames[-1].state)] * 32
-
-    api = TestClient(server.create_app(StrictSnapshotModel, eager=True))
-    health = api.get("/health").json()
-    assert health["history_snapshots"] == 2
-    assert health["image_indices"] == [0, 7]
-
-    bad_frames = [{"state": [float(i)] * 6} for i in range(8)]
-    resp = api.post("/predict", json={"task": "x", "frames": bad_frames})
-    assert resp.status_code == 422
-    assert "missing image_scene" in resp.json()["detail"]
-
-    img = jpeg((10, 20, 30))
-    ok_frames = [
-        {"state": [float(i)] * 6, **({"image_scene": img, "image_wrist": img} if i in (0, 7) else {})}
-        for i in range(8)
-    ]
-    assert api.post("/predict", json={"task": "x", "frames": ok_frames}).status_code == 200
-
-
-def test_health_exposes_provenance_metadata_and_helpers(server, tmp_path):
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    base_dir = tmp_path / "base_policy"
-    base_dir.mkdir()
-    (base_dir / ".hf_revision").write_text("rev-base-123\n", encoding="utf-8")
-    assert server._resolve_base_revision(base_dir) == "rev-base-123"
-
-    run_dir = tmp_path / "run_x"
-    adapter_dir = run_dir / "pretrained_model"
-    adapter_dir.mkdir(parents=True)
-    (run_dir / ".hf_repo").write_text("Mario12355/demo-adapter\n", encoding="utf-8")
-    (adapter_dir / "train_config.json").write_text(
-        json.dumps({"revision": "rev-adapter-456"}), encoding="utf-8"
-    )
-    meta = server._resolve_adapter_metadata(adapter_dir)
-    assert meta == {
-        "adapter_repo": "Mario12355/demo-adapter",
-        "adapter_revision": "rev-adapter-456",
-        "adapter_path": str(adapter_dir),
-    }
-
-    class ProvenanceModel(server.MockModel):
-        adapter_repo = meta["adapter_repo"]
-        adapter_revision = meta["adapter_revision"]
-        adapter_path = meta["adapter_path"]
-        base_revision = "rev-base-123"
-
-    api = TestClient(server.create_app(ProvenanceModel, eager=True))
-    health = api.get("/health").json()
-    assert health["adapter_repo"] == "Mario12355/demo-adapter"
-    assert health["adapter_revision"] == "rev-adapter-456"
-    assert health["adapter_path"] == str(adapter_dir)
-    assert health["base_revision"] == "rev-base-123"
-
-
-def test_flux3_merge_lora_opt_in_and_health_flag(server, monkeypatch, tmp_path):
-    import types
-
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    calls: list[str] = []
-
-    class FakeConfig:
-        device = "cpu"
-        video_vae_id = ""
-        text_encoder_id = ""
-        n_obs_steps = 8
-        history_snapshots = 2
-        n_action_steps = 32
-
-        @classmethod
-        def from_pretrained(cls, path):
-            calls.append(f"config:{path}")
-            return cls()
-
-    class FakeBasePolicy:
-        def eval(self):
-            return self
-
-    class FakeFlux3Policy:
-        @classmethod
-        def from_pretrained(cls, path, config=None):
-            calls.append(f"policy:{path}")
-            return FakeBasePolicy()
-
-    class FakeMergedPolicy:
-        def eval(self):
-            calls.append("merged.eval")
-            return self
-
-    class FakePeftWrapper:
-        def eval(self):
-            calls.append("peft.eval")
-            return self
-
-        def merge_and_unload(self):
-            calls.append("merge_and_unload")
-            return FakeMergedPolicy()
-
-    class FakePeftModel:
-        @classmethod
-        def from_pretrained(cls, policy, adapter):
-            calls.append(f"peft:{adapter}")
-            return FakePeftWrapper()
-
-    fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(get_device_name=lambda idx: "FakeL20"))
-    fake_factory = types.SimpleNamespace(make_pre_post_processors=lambda *a, **kw: ("pre", "post"))
-    fake_flux3 = types.SimpleNamespace(Flux3Config=FakeConfig, Flux3Policy=FakeFlux3Policy)
-    fake_peft = types.SimpleNamespace(PeftModel=FakePeftModel)
-
-    monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    monkeypatch.setitem(sys.modules, "lerobot.policies.factory", fake_factory)
-    monkeypatch.setitem(sys.modules, "lerobot.policies.flux3", fake_flux3)
-    monkeypatch.setitem(sys.modules, "peft", fake_peft)
-
-    policy_dir = tmp_path / "flux-3-action-so101"
-    encoders_dir = tmp_path / "flux-3-action-base"
-    adapter_dir = tmp_path / "my_adapter_step8500"
-    policy_dir.mkdir()
-    encoders_dir.mkdir()
-    adapter_dir.mkdir()
-
-    # Default merge_lora=False keeps PeftModel wrapper and includes adapter dir name in model name.
-    unmerged = server.Flux3Model(
-        adapter=adapter_dir,
-        policy_dir=policy_dir,
-        encoders_dir=encoders_dir,
-    )
-    assert unmerged.merged_lora is False
-    assert unmerged.name == "FakeL20 (my_adapter_step8500)"
-    assert isinstance(unmerged.policy, FakePeftWrapper)
-    assert "merge_and_unload" not in calls
-
-    # Opt-in merge_lora=True merges adapter weights and exposes merged_lora=True in /health.
-    calls.clear()
-    merged = server.Flux3Model(
-        adapter=adapter_dir,
-        policy_dir=policy_dir,
-        encoders_dir=encoders_dir,
-        merge_lora=True,
-    )
-    assert merged.merged_lora is True
-    assert isinstance(merged.policy, FakeMergedPolicy)
-    assert "merge_and_unload" in calls
-    api = TestClient(server.create_app(lambda: merged, eager=True))
-    assert api.get("/health").json()["merged_lora"] is True
-
-    # Without adapter, merge_lora=True is a no-op.
-    calls.clear()
-    base_only = server.Flux3Model(
-        adapter=None,
-        policy_dir=policy_dir,
-        encoders_dir=encoders_dir,
-        merge_lora=True,
-    )
-    assert base_only.merged_lora is False
-    assert isinstance(base_only.policy, FakeBasePolicy)
-    assert "merge_and_unload" not in calls
-
-    # Adapter stored in .../pretrained_model uses parent directory name as label.
-    nested_adapter = tmp_path / "queenskiss_clean108_step8500" / "pretrained_model"
-    nested_adapter.mkdir(parents=True)
-    nested = server.Flux3Model(
-        adapter=nested_adapter,
-        policy_dir=policy_dir,
-        encoders_dir=encoders_dir,
-    )
-    assert nested.name == "FakeL20 (queenskiss_clean108_step8500)"
-
-
-def test_health_reports_so101_mapping_sha256_normalized_for_line_endings(server, tmp_path):
-    pytest.importorskip("httpx")
-    from fastapi.testclient import TestClient
-
-    lf_path = tmp_path / "map_lf.json"
-    crlf_path = tmp_path / "map_crlf.json"
-    content = '{\n  "joints": {}\n}\n'
-    lf_path.write_bytes(content.encode("utf-8"))
-    crlf_path.write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
-    expected = hashlib.sha256(content.encode("utf-8")).hexdigest()
-
-    api_lf = TestClient(server.create_app(server.MockModel, eager=True, so101_mapping=lf_path))
-    api_crlf = TestClient(server.create_app(server.MockModel, eager=True, so101_mapping=crlf_path))
-    health_lf = api_lf.get("/health").json()
-    health_crlf = api_crlf.get("/health").json()
-    assert health_lf["so101_mapping_sha256"] == expected
-    assert health_crlf["so101_mapping_sha256"] == expected
-    assert health_lf["so101_mapping_path"] == str(lf_path)
-
-    api_none = TestClient(server.create_app(server.MockModel, eager=True))
-    assert api_none.get("/health").json()["so101_mapping_sha256"] is None

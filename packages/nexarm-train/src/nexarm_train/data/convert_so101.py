@@ -1,6 +1,6 @@
 """Convert a raw NexArm LeRobot v3.0 dataset into SO-101 joint coordinates.
 
-Reads ``calib/nexarm_to_so101.json`` and applies the forward mapping
+Reads a NexArm -> SO-101 mapping (default: bundled ``v1``) and applies the forward mapping
 ``q_so101 = s * k * q_nexarm + o`` to both ``observation.state`` and ``action``,
 recomputing exact per-episode and global statistics while leaving the raw
 source dataset completely untouched.
@@ -9,36 +9,24 @@ source dataset completely untouched.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import math
 import os
 import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from nexarm_contract.mappings import MAPPINGS
+from nexarm_contract.so101_mapping import load_so101_mapping
+
 STAT_QUANTILES = (("q01", 0.01), ("q10", 0.10), ("q50", 0.50), ("q90", 0.90), ("q99", 0.99))
-DEFAULT_MAPPING_PATH = Path(__file__).resolve().parents[1] / "calib" / "nexarm_to_so101.json"
+DEFAULT_MAPPING_PATH = MAPPINGS["v1"]
 
 
 def _load_mapping(mapping_path: Path, calibration_path: Path | None = None):
-    try:
-        from lerobot_robot_nexarm.so101_mapping import load_so101_mapping
-    except ModuleNotFoundError:
-        # Allow running offline in minimal environments (e.g. WSL without upstream `lerobot`).
-        module_path = (
-            Path(__file__).resolve().parents[1] / "src" / "lerobot_robot_nexarm" / "so101_mapping.py"
-        )
-        spec = importlib.util.spec_from_file_location("lerobot_robot_nexarm_so101_mapping", module_path)
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        load_so101_mapping = module.load_so101_mapping
     return load_so101_mapping(mapping_path, calibration_path=calibration_path)
 
 

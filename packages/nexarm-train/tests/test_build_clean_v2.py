@@ -1,9 +1,7 @@
-"""Unit tests for tools/build_clean_v2.py and tools/validate_clean_v2.py (no MP4s/GPU needed)."""
+"""Unit tests for the clean_v2 build and validation tools (no MP4s/GPU needed)."""
 
 import importlib.util
 import json
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,16 +9,11 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from nexarm_contract.mappings import MAPPINGS
 
 
 def _load(name: str):
-    path = ROOT / "tools" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"tool_{name}", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module(f"nexarm_train.data.{name}")
 
 
 def test_compute_episode_trim_exact_boundaries():
@@ -210,8 +203,8 @@ def test_build_and_validate_clean_v2_synthetic(tmp_path):
     dst_tasks = pq.read_table(dst / "meta" / "tasks.parquet")
     assert dst_tasks["task"].to_pylist() == [build.NEW_TASK]
     card = (dst / "README.md").read_text(encoding="utf-8")
-    assert "calib/nexarm_to_so101_v2.json" in card
+    assert "nexarm_contract/mappings/nexarm_to_so101_v2.json" in card
     assert "clean108" in card
     mm = json.loads((dst / "meta" / "so101_mapping.json").read_text(encoding="utf-8"))
-    assert mm["mapping_sha256"] == build.file_sha256_lf(ROOT / "calib" / "nexarm_to_so101_v2.json")
+    assert mm["mapping_sha256"] == build.file_sha256_lf(MAPPINGS["v2"])
     assert len(mm["episodes_trim"]) == 2

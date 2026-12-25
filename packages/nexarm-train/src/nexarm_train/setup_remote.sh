@@ -76,5 +76,5 @@ fi
 echo "== start server in tmux session 'f3a' (log: $WORKSPACE/server.log)"
 # The server only reads local files; it does not get the HF token.
 tmux new-session -d -s f3a \
-  "env -u HF_TOKEN HF_HUB_OFFLINE=1 \"$WORKSPACE/lerobot/.venv/bin/python\" \"$WORKSPACE/server.py\" ${SERVER_ARGS:-} > \"$WORKSPACE/server.log\" 2>&1"
+  "env -u HF_TOKEN HF_HUB_OFFLINE=1 PYTHONPATH=\"$WORKSPACE/pkgs\" NEXARM_WORKSPACE=\"$WORKSPACE\" \"$WORKSPACE/lerobot/.venv/bin/python\" -m nexarm_server ${SERVER_ARGS:-} > \"$WORKSPACE/server.log\" 2>&1"
 echo "== setup done"

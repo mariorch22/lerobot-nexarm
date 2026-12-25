@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-train"
+version = "0.1.0"
+description = "NexArm LoRA recipes, cloud backends (vast.ai, Colab, Modal) and dataset tools"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    # Not imported: the vast.ai and Modal backends ship the server sources to the GPU host.
+    "nexarm-server",
+    "vastai>=1.11,<2",
+    "python-dotenv>=1,<2",
+]
+
+[project.optional-dependencies]
+modal = ["modal>=1"]
+data = [
+    "lerobot[core_scripts] @ git+https://github.com/huggingface/lerobot.git@2f05d8f64d62a865c368a9fdf0ba3d8423e28035",
+    "pyarrow>=15",
+    "av>=12",
+]
+
+[project.scripts]
+nexarm-vast = "nexarm_train.backends.vast:main"
+nexarm-colab = "nexarm_train.backends.colab:main"
+nexarm-lab13 = "nexarm_train.lab13:main"
+nexarm-convert-so101 = "nexarm_train.data.convert_so101:main"
+nexarm-build-clean-v2 = "nexarm_train.data.build_clean_v2:main"
+nexarm-validate-clean-v2 = "nexarm_train.data.validate_clean_v2:main"
+nexarm-build-chess-v2 = "nexarm_train.data.build_chess_v2:main"
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+nexarm-server = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+nexarm_train = ["setup_remote.sh"]

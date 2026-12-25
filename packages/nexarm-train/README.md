@@ -1,20 +1,25 @@
-# Cloud Training & Inference (`cloud/`)
+# nexarm-train: cloud training and inference
+
+LoRA recipes, the vast.ai, Colab and Modal backends, Lab13 and the dataset builders.
+The inference server itself lives in `packages/nexarm-server` and is shipped to the
+remote host by these backends; the laptop client is `packages/nexarm-client`. Run every
+command from the repo root.
 
 Modular cloud stack for **FLUX 3 Action (F3A)** LoRA fine-tuning and remote inference for the NexArm.
-**vast.ai**, **Google Colab**, and **Modal** share the same F3A setup pins (`setup_remote.sh`) and LoRA training recipe (`lora_common.py`), while `server.py` + `client.py` communicate over `/health` + `/predict`.
+**vast.ai**, **Google Colab**, and **Modal** share the same F3A setup pins (`setup_remote.sh`) and LoRA training recipe (`recipes.py`), while `nexarm-server` and `nexarm-client` communicate over `/health` + `/predict`.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Core["Shared Core (lora_common + setup_remote)"]
-    Vast["vast.ai (deploy.py)"]
+    Core["Shared Core (recipes + setup_remote)"]
+    Vast["vast.ai (backends/vast.py)"]
     Colab["Colab (colab.py)"]
     ModalT["Modal Train (modal_train.py)"]
     ModalS["Modal Serve (modal_serve.py)"]
     Train["LoRA Training (HF Hub)"]
-    Server["server.py (FastAPI)"]
-    Client["client.py / replay_eval.py"]
+    Server["nexarm-server (FastAPI)"]
+    Client["nexarm-client / replay_eval"]
 
     Core --> Vast
     Core --> Colab
@@ -33,21 +38,21 @@ flowchart LR
 
 | File | Runs on | Role |
 | --- | --- | --- |
-| `lora_common.py` | Laptop / WSL | Shared F3A LoRA recipe (`batch 1` or `2`), HF dataset download + contract check, log curve table, `.env` loader |
-| `setup_remote.sh` | GPU host | Idempotent setup at pinned LeRobot commit (`2f05d8f6...`), Torch 2.11 cu128, NATTEN, ~25 GB F3A weights |
-| `deploy.py` | Windows / Linux | vast.ai orchestrator: rent/reuse RTX 5090, resumable SHA-256 uploads, SSH tunnel, LoRA training, `logs`/`curves`/`fetch`/`down` |
-| `colab.py` | WSL / Linux / macOS | Google Colab CLI orchestrator (`google-colab-cli`): GPU fallback (`A100,G4`), single-exec LoRA training, HF Hub checkpoint/log upload, `curves`/`status`/`stop` |
-| `modal_train.py` | Windows / Linux (Modal) | Serverless F3A LoRA training on Modal (`A100-80GB`/`H100`/`L40S`) with persistent `nexarm-lora-workspace` volume |
-| `modal_serve.py` | Windows / Linux (Modal) | Serverless F3A (+ optional HF LoRA adapter) HTTPS inference via `@modal.asgi_app()`, auto-scaled to zero |
-| `server.py` | GPU host / Modal | Stateless FastAPI `/health` and `/predict` (`Flux3Model`, `Pi05Model`, `--mock` / `--mock-sweep`), optional Bearer auth (`NEXARM_API_TOKEN`) |
-| `client.py` | Laptop | 30 Hz control loop with `/health` auto-negotiation (`history`, `plan_steps`, resize), dry-run default, drift/jump/travel guards, `--auth-token` |
+| `nexarm_train/recipes.py` | Laptop / WSL | Shared F3A LoRA recipe (`batch 1` or `2`), HF dataset download + contract check, log curve table, `.env` loader |
+| `nexarm_train/setup_remote.sh` | GPU host | Idempotent setup at pinned LeRobot commit (`2f05d8f6...`), Torch 2.11 cu128, NATTEN, ~25 GB F3A weights |
+| `backends/vast.py` (`nexarm-vast`) | Windows / Linux | vast.ai orchestrator: rent/reuse RTX 5090, resumable SHA-256 uploads, SSH tunnel, LoRA training, `logs`/`curves`/`fetch`/`down` |
+| `backends/colab.py` (`nexarm-colab`) | WSL / Linux / macOS | Google Colab CLI orchestrator (`google-colab-cli`): GPU fallback (`A100,G4`), single-exec LoRA training, HF Hub checkpoint/log upload, `curves`/`status`/`stop` |
+| `backends/modal_train.py` | Windows / Linux (Modal) | Serverless F3A LoRA training on Modal (`A100-80GB`/`H100`/`L40S`) with persistent `nexarm-lora-workspace` volume |
+| `backends/modal_serve.py` | Windows / Linux (Modal) | Serverless F3A (+ optional HF LoRA adapter) HTTPS inference via `@modal.asgi_app()`, auto-scaled to zero |
+| `packages/nexarm-server` (`nexarm-server`) | GPU host / Modal | Stateless FastAPI `/health` and `/predict` (`Flux3Model`, `Pi05Model`, `--mock` / `--mock-sweep`), optional Bearer auth (`NEXARM_API_TOKEN`) |
+| `packages/nexarm-client` (`nexarm-client`) | Laptop | 30 Hz control loop with `/health` auto-negotiation (`history`, `plan_steps`, resize), dry-run default, drift/jump/travel guards, `--auth-token` |
 | `sim.py` | Laptop | MuJoCo NexArm stand-in for `client.py --sim` (uses external MJCF model under `third_party/`) |
 | `replay_eval.py` | Laptop | Offline evaluation comparing model 32-step plans against recorded human actions (`model` vs `hold`) |
 | `lab13.py` | Windows / Linux | Separate coursework ACT training script on vast.ai RTX 4090 (independent of F3A) |
 
 ## One-Time Setup
 
-1. Copy `cloud/.env.example` to `cloud/.env` (gitignored) and set:
+1. Copy `.env.example` in the repo root to `.env` (gitignored) and set:
    - `HF_TOKEN` — read token with accepted access to `black-forest-labs/flux-3-action-so101` and `flux-3-action-base` (plus any private dataset).
    - `VASTAI_API_KEY` — required only for `deploy.py`.
    - `SSH_KEY_PATH` — optional for `deploy.py` (default `~/.ssh/id_ed25519`, no passphrase).
@@ -66,15 +71,15 @@ Run in **WSL Ubuntu** (`cd /mnt/c/Users/mario/robot/lerobot-nexarm`). Pulls data
 
 ```bash
 # 1. Quick 40-step probe (tries A100, falls back to G4)
-python3 cloud/colab.py train \
+uv run nexarm-colab train \
   --dataset-repo Mario12355/nexarm_chess_v1 \
   --run chess_probe --steps 40
 
 # 2. Inspect loss curve (downloads /content/logs/<run>.log)
-python3 cloud/colab.py curves --run chess_probe
+uv run nexarm-colab curves --run chess_probe
 
 # 3. Full run with automatic session stop on exit (success or failure)
-python3 cloud/colab.py train \
+uv run nexarm-colab train \
   --dataset-repo Mario12355/nexarm_chess_v1 \
   --run chess_v1 --stop-after
 
@@ -82,8 +87,8 @@ python3 cloud/colab.py train \
 hf download Mario12355/nexarm_lora_chess_v1 --local-dir outputs/lora/chess_v1
 
 # Check credits or stop manually:
-python3 cloud/colab.py status
-python3 cloud/colab.py stop
+uv run nexarm-colab status
+uv run nexarm-colab stop
 ```
 
 - **Resume across sessions:** pass `--resume` to restore `checkpoints/last/` from `--output-repo` if `/content/lerobot/outputs/<run>` does not exist on the VM.
@@ -96,22 +101,22 @@ Run from Windows PowerShell (`cd C:\Users\mario\robot\lerobot-nexarm`). Manages 
 
 ```powershell
 # LoRA training (local dataset OR Hugging Face --dataset-repo; use --batch-size 1 on 32 GB)
-uv run cloud/deploy.py train --dataset-repo Mario12355/nexarm_chess_v1 --run chess_v1 --batch-size 1
-uv run cloud/deploy.py logs
-uv run cloud/deploy.py curves --run chess_v1
-uv run cloud/deploy.py fetch --run chess_v1
+uv run nexarm-vast train --dataset-repo Mario12355/nexarm_chess_v1 --run chess_v1 --batch-size 1
+uv run nexarm-vast logs
+uv run nexarm-vast curves --run chess_v1
+uv run nexarm-vast fetch --run chess_v1
 
 # Serve base checkpoint or a trained adapter behind local tunnel http://127.0.0.1:8000
-uv run cloud/deploy.py up
-uv run cloud/deploy.py up --adapter outputs/lora/chess_v1/pretrained_model
-uv run cloud/deploy.py up --adapter-run chess_v1 --step 8000
-uv run cloud/deploy.py up --adapter-remote /workspace/adapters/pretrained_model
-uv run cloud/deploy.py up --adapter-repo Mario12355/nexarm_lora_chess_v1 --adapter-subdir pretrained_model
+uv run nexarm-vast up
+uv run nexarm-vast up --adapter outputs/lora/chess_v1/pretrained_model
+uv run nexarm-vast up --adapter-run chess_v1 --step 8000
+uv run nexarm-vast up --adapter-remote /workspace/adapters/pretrained_model
+uv run nexarm-vast up --adapter-repo Mario12355/nexarm_lora_chess_v1 --adapter-subdir pretrained_model
 
 # Status & billing control (Ctrl+C only closes the tunnel!)
-uv run cloud/deploy.py status
-uv run cloud/deploy.py down            # stop compute billing (disk remains)
-uv run cloud/deploy.py down --destroy  # delete instance and disk
+uv run nexarm-vast status
+uv run nexarm-vast down            # stop compute billing (disk remains)
+uv run nexarm-vast down --destroy  # delete instance and disk
 ```
 
 - Training and serving never run at the same time (mutually guarded via `tmux` sessions `train` and `f3a`).
@@ -126,19 +131,19 @@ Both scripts reuse the shared persistent Modal Volume `nexarm-lora-workspace` so
 uv tool install modal && modal setup
 
 # LoRA training on Modal:
-modal deploy cloud/modal_train.py
-modal run cloud/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
+modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_train.py
+modal run packages/nexarm-train/src/nexarm_train/backends/modal_train.py --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run qk_modal --steps 5000
 
 # Serve F3A base or an HF LoRA adapter over direct HTTPS (no SSH tunnel needed):
 $env:NEXARM_ADAPTER_REPO = "Mario12355/nexarm_lora_chess_v2_so101_5k"
-$env:NEXARM_API_TOKEN = "<your-secret-token>"   # optional Bearer auth (or put in cloud/.env)
-modal deploy cloud/modal_serve.py
+$env:NEXARM_API_TOKEN = "<your-secret-token>"   # optional Bearer auth (or put in .env)
+modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_serve.py
 
 # Point the exact same client.py at the Modal URL (--auth-token or $env:NEXARM_API_TOKEN):
-uv run python cloud/client.py `
+uv run nexarm-client `
   --url https://<workspace>--nexarm-serve-flux3server-web.modal.run `
-  --config examples/nexarm/inference.yaml `
-  --so101-mapping calib/nexarm_to_so101.json `
+  --config configs/inference.yaml `
+  --so101-mapping v1 `
   --task "move the white pawn from e2 to e4"
 
 # Stop billing / check logs:
@@ -152,18 +157,18 @@ All clients connect to `--url` (default `http://127.0.0.1:8000`, e.g. SSH tunnel
 
 ```powershell
 # 1. End-to-end tunnel check without hardware
-uv run python cloud/client.py --task "move the white pawn from e2 to e4" --fake-robot
+uv run nexarm-client --task "move the white pawn from e2 to e4" --fake-robot
 
 # 2. Offline replay evaluation on held-out episodes
-uv run python cloud/replay_eval.py --dataset outputs/datasets/nexarm_f3a_stack_boxes_v1 --episodes 14 15 16 17
+uv run nexarm-replay-eval --dataset outputs/datasets/nexarm_f3a_stack_boxes_v1 --episodes 14 15 16 17
 
 # 3. MuJoCo simulation
-uv run --with mujoco python cloud/client.py --task "put the small box on top of the big box" `
+uv run --extra sim nexarm-client --task "put the small box on top of the big box" `
   --sim third_party/khanhthanhdev-lerobot-nexarm/sim/description/mjcf/scene.xml `
   --video outputs/sim.mp4 --execute
 
 # 4. Real NexArm follower (dry-run is default; add --execute only after safety checks)
-uv run python cloud/client.py --task "move the white pawn from e2 to e4" --config examples/nexarm/inference.yaml
+uv run nexarm-client --task "move the white pawn from e2 to e4" --config configs/inference.yaml
 ```
 
 **Client safety defaults:** dry-run unless `--execute`, pre-execution state drift check, per-step jump guard (`--arm-jump 15`, `--gripper-jump 30`), optional `--max-arm-travel`, `--max-plans`, `--timeout 30`, and JSONL logging to `outputs/cloud_client.jsonl`.
@@ -171,6 +176,5 @@ uv run python cloud/client.py --task "move the white pawn from e2 to e4" --confi
 ## Local Tests (No GPU, No Cloud, No Hardware)
 
 ```powershell
-uv run pytest tests/test_colab.py tests/test_cloud.py tests/test_cloud_client.py
-uv run --with fastapi --with httpx pytest tests/test_cloud.py tests/test_cloud_client.py
+uv run pytest packages/nexarm-train packages/nexarm-server packages/nexarm-client
 ```

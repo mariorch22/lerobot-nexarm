@@ -9,13 +9,11 @@ unreferenced frames remain.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import math
 import os
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,17 +30,14 @@ DEFAULT_V1_SNAPSHOT = Path(
     "/home/mario/.cache/huggingface/hub/datasets--Mario12355--nexarm_chess_v1/snapshots/"
     "2d4ca09ee11ac0f4f11682cf17085943816c1f70"
 )
-DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
+# Relative to the repository root: the datasets live next to the repo in ../data.
+DEFAULT_DATA_ROOT = Path("../data")
 
 
 def _load_converter():
-    path = Path(__file__).resolve().parent / "convert_dataset_to_so101.py"
-    spec = importlib.util.spec_from_file_location("convert_dataset_to_so101_mod", path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    from . import convert_so101
+
+    return convert_so101
 
 
 _conv = _load_converter()

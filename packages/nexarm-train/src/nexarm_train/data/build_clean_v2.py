@@ -2,7 +2,7 @@
 
 Transformations (source dataset is NEVER modified):
 1. Scale gripper (index 5) in ``observation.state`` and ``action`` by ``0.4`` (matches
-   ``calib/nexarm_to_so101_v2.json``: ``q_so101 = 0.4 * (100 - q_nexarm)``).
+   bundled mapping ``v2``: ``q_so101 = 0.4 * (100 - q_nexarm)``).
 2. Trim episode start:
    ``t0`` = first frame with ``max_arm |action - state| < 3.0 deg``
    ``t_m`` = first frame >= ``t0`` where any arm joint deviates ``> 1.0 deg`` from ``state[t0]``
@@ -26,7 +26,6 @@ Transformations (source dataset is NEVER modified):
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -38,6 +37,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from nexarm_contract.mappings import MAPPINGS, mapping_sha256
+
 SOURCE_REPO_DEFAULT = "Mario12355/nexarm_queenskiss_clean108_so101"
 SOURCE_REV_DEFAULT = "4237bbc32ec71dcb5ed6310d0e52c28c33b8a8f6"
 TARGET_REPO_DEFAULT = "Mario12355/nexarm_queenskiss_clean_v2_so101"
@@ -45,7 +46,7 @@ NEW_TASK = (
     "Queens Kiss - Pick up the white queen, knock over the black king with it, "
     "then pick up the king and toss it into the box."
 )
-DEFAULT_MAPPING_V2 = Path(__file__).resolve().parents[1] / "calib" / "nexarm_to_so101_v2.json"
+DEFAULT_MAPPING_V2 = MAPPINGS["v2"]
 
 GRIPPER_SCALE = 0.4
 ARM_START_SYNC_TOL_DEG = 3.0
@@ -60,7 +61,7 @@ BASE_STATE_GRIPPER_Q99 = 40.32400131225586
 
 def file_sha256_lf(path: Path) -> str:
     """SHA-256 hex digest with CRLF normalized to LF (matches ``sha256sum`` on Linux)."""
-    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return mapping_sha256(path)
 
 
 def compute_episode_trim(
@@ -241,8 +242,8 @@ tags:
 > This dataset scales the gripper channel (`observation.state[..., 5]` and `action[..., 5]`) by
 > **`0.4`** so values lie in `[0, 40]` matching FLUX 3 Action's fixed SO-101 base quantiles
 > (`action q99 = {BASE_ACTION_GRIPPER_Q99:.3f}`, `state q99 = {BASE_STATE_GRIPPER_Q99:.3f}`).
-> **Live inference MUST use `calib/nexarm_to_so101_v2.json`** (`sha256: {mapping_sha256}`).
-> Do **NOT** use `calib/nexarm_to_so101.json` (used by baseline `clean108` checkpoints) with models
+> **Live inference MUST use mapping `v2`** (`nexarm_contract/mappings/nexarm_to_so101_v2.json`, `sha256: {mapping_sha256}`).
+> Do **NOT** use mapping `v1` (used by baseline `clean108` checkpoints) with models
 > trained on this dataset, and do **NOT** use `nexarm_to_so101_v2.json` with baseline checkpoints.
 
 ## Provenance
@@ -511,7 +512,7 @@ def build_clean_v2(
     q_before = [float(x) for x in np.quantile(raw_grp_all, [0.01, 0.50, 0.99])]
     q_after = [float(x) for x in np.quantile(all_actions_cat[:, 5], [0.01, 0.50, 0.99])]
     mapping_record = {
-        "mapping_file": "calib/nexarm_to_so101_v2.json",
+        "mapping_file": "nexarm_contract/mappings/nexarm_to_so101_v2.json",
         "mapping_sha256": mapping_v2_sha,
         "mapping": mapping_v2_data,
         "source_dataset": {"repo_id": source_repo, "revision": source_rev},

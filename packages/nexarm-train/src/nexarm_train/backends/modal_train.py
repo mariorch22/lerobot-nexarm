@@ -1,35 +1,34 @@
 """Run FLUX 3 Action LoRA training on Modal (https://modal.com) instead of Colab.
 
-Reuses the same remote job as `cloud/colab.py` (setup_remote.sh + lora_common.job_script):
+Reuses the same remote job as the Colab backend (setup_remote.sh + recipes.job_script):
 setup -> dataset download -> lerobot_train -> every new checkpoint synced to a private HF model repo.
 LeRobot and its `.venv` are baked into the Modal image on fast local SSD, while the ~25 GB F3A
 model weights live on a persistent Modal Volume mounted at `/vol` so only the first run downloads them.
 
-One-time (and after edits to `cloud/modal_train.py`):
+One-time (and after edits to this file). Run from the repository root; Modal loads this file
+standalone in the container, so it imports `nexarm_train` only locally:
     uv tool install modal && modal setup
-    modal deploy cloud/modal_train.py
+    modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_train.py
 
 Train (spawns on the deployed app and returns immediately; safe to close terminal/laptop right away):
-    modal run cloud/modal_train.py \
+    modal run packages/nexarm-train/src/nexarm_train/backends/modal_train.py \
         --dataset-repo Mario12355/nexarm_queenskiss_v1_so101 --run queenskiss_v1_so101_10k --steps 10000 --max-hours 6
 
 Options: --gpu (default A100-80GB; e.g. H100, H200, A100-40GB, L40S), --batch-size 1|2|4|8, --save-freq N,
 --resume, --output-repo owner/name, --max-hours H (hard cost cap, default 10), --wait (block until finished).
 Logs: `modal app logs nexarm-lora` (or https://modal.com/apps). Stop: `modal app stop nexarm-lora`.
 
-`HF_TOKEN` comes from `cloud/.env` or the environment and is passed as a Modal Secret.
+`HF_TOKEN` comes from the repository-root `.env` or the environment and is passed as a Modal Secret.
 """
 
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import modal
 
 APP_NAME = "nexarm-lora"
-HERE = Path(__file__).resolve().parent
 WORKSPACE = "/content"
 VOL_MOUNT = "/vol"
 TOKEN_REMOTE = f"{WORKSPACE}/.hf_token"
@@ -66,10 +65,9 @@ image = (
 # Modal objects must be defined identically locally and in the container; only the token value
 # is read locally (the container receives the real secret from Modal).
 if modal.is_local():
-    sys.path.insert(0, str(HERE))
-    import lora_common
+    from nexarm_train import recipes as lora_common
 
-    _hf_token = lora_common.hf_token(HERE / ".env")
+    _hf_token = lora_common.hf_token()
 else:
     _hf_token = ""
 _secrets = [modal.Secret.from_dict({"HF_TOKEN": _hf_token})]
@@ -140,10 +138,10 @@ def main(
 ):
     lora_common.validate_name(run, "run")
     lora_common.validate_repo_id(dataset_repo)
-    expected_marker = lora_common.setup_marker_path(WORKSPACE, HERE / "setup_remote.sh")
+    expected_marker = lora_common.setup_marker_path(WORKSPACE)
     if expected_marker != f"{WORKSPACE}/{MARKER_NAME}":
         lora_common.fail(
-            f"cloud/modal_train.py pins out of sync with setup_remote.sh "
+            f"modal_train.py pins out of sync with setup_remote.sh "
             f"(expected {expected_marker}, got {WORKSPACE}/{MARKER_NAME})"
         )
     out_repo = (
@@ -151,7 +149,7 @@ def main(
         if output_repo
         else lora_common.default_output_repo(dataset_repo, run)
     )
-    setup_bytes = (HERE / "setup_remote.sh").read_bytes().replace(b"\r\n", b"\n")
+    setup_bytes = lora_common.SETUP_SCRIPT.read_bytes().replace(b"\r\n", b"\n")
     runner_bytes = lora_common.job_script(
         dataset_repo=dataset_repo,
         output_repo=out_repo,
@@ -176,7 +174,7 @@ def main(
     except modal.exception.NotFoundError:
         lora_common.fail(
             f"deployed Modal app '{APP_NAME}' not found. Deploy it once first:\n"
-            "  modal deploy cloud/modal_train.py"
+            "  modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_train.py"
         )
     print(f"Job spawned on Modal (call: {call.object_id}). Safe to close terminal/laptop now.", flush=True)
     print(f"Logs:     modal app logs {APP_NAME}", flush=True)

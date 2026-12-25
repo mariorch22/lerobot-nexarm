@@ -1,7 +1,7 @@
 """Serve FLUX 3 Action (base or LoRA fine-tune) on Modal over HTTPS (`@modal.asgi_app()`).
 
-Reuses `cloud/server.py` (`Flux3Model` + `create_app`) and shares the persistent Modal Volume
-`nexarm-lora-workspace` with `cloud/modal_train.py` so the ~25 GB F3A base weights are downloaded
+Reuses `nexarm_server` (`Flux3Model` + `create_app`) and shares the persistent Modal Volume
+`nexarm-lora-workspace` with `modal_train.py` so the ~25 GB F3A base weights are downloaded
 only once. LeRobot, PyTorch, NATTEN and FastAPI are baked into the Modal image.
 
 One-time setup:
@@ -10,16 +10,16 @@ One-time setup:
 Deploy (base checkpoint or a Hugging Face LoRA adapter; swap adapter without rebuilding image):
     $env:NEXARM_ADAPTER_REPO = "Mario12355/nexarm_lora_chess_v2_so101_5k"
     $env:NEXARM_API_TOKEN = "<optional-bearer-token>"
-    modal deploy cloud/modal_serve.py
+    modal deploy packages/nexarm-train/src/nexarm_train/backends/modal_serve.py   # from the repository root
 
 Run the exact same laptop client without an SSH tunnel (`/health` auto-negotiates F3A params):
-    uv run python cloud/client.py `
+    uv run nexarm-client `
       --url https://<workspace>--nexarm-serve-flux3server-web.modal.run `
-      --config examples/nexarm/inference.yaml `
-      --so101-mapping calib/nexarm_to_so101.json `
+      --config configs/inference.yaml `
+      --so101-mapping v1 `
       --task "move the white pawn from e2 to e4"
 
-Configuration env vars (read at deploy time; `HF_TOKEN` also read from `cloud/.env`):
+Configuration env vars (read at deploy time; `HF_TOKEN` also read from the repository-root `.env`):
     NEXARM_ADAPTER_REPO         Optional HF model repo id (empty serves base F3A SO-101)
     NEXARM_ADAPTER_SUBDIR       Subdirectory inside adapter repo (default: pretrained_model; '' for root)
     NEXARM_ADAPTER_REVISION     Optional HF branch/tag/commit inside adapter repo
@@ -36,7 +36,6 @@ Logs & shutdown:
 
 import os
 import re
-import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -48,7 +47,6 @@ DEFAULT_SCALEDOWN_S = 300
 STARTUP_TIMEOUT_S = 900
 REQUEST_TIMEOUT_S = 120
 VOLUME_NAME = "nexarm-lora-workspace"
-HERE = Path(__file__).resolve().parent
 WORKSPACE = "/content"
 VOL_MOUNT = "/vol"
 LEROBOT_COMMIT = "2f05d8f64d62a865c368a9fdf0ba3d8423e28035"
@@ -82,14 +80,12 @@ def load_deploy_config(
     setup_script: Path | None = None,
 ) -> dict[str, str | int]:
     """Validate deploy-time settings and confirm F3A pin alignment with setup_remote.sh."""
-    if str(HERE) not in sys.path:
-        sys.path.insert(0, str(HERE))
-    import lora_common
+    from nexarm_train import recipes as lora_common
 
-    expected_marker = lora_common.setup_marker_path(WORKSPACE, setup_script or HERE / "setup_remote.sh")
+    expected_marker = lora_common.setup_marker_path(WORKSPACE, setup_script)
     if expected_marker != f"{WORKSPACE}/{MARKER_NAME}":
         lora_common.fail(
-            f"cloud/modal_serve.py pins out of sync with setup_remote.sh "
+            f"modal_serve.py pins out of sync with setup_remote.sh "
             f"(expected {expected_marker}, got {WORKSPACE}/{MARKER_NAME})"
         )
 
@@ -98,7 +94,7 @@ def load_deploy_config(
 
     hf_token = (env.get("HF_TOKEN") or env.get("HF_ACCESS_TOKEN") or "").strip()
     if not hf_token:
-        lora_common.fail("HF_TOKEN is missing; put it into cloud/.env or export HF_TOKEN")
+        lora_common.fail(f"HF_TOKEN is missing; put it into {lora_common.ENV_FILE} or export HF_TOKEN")
 
     app_name = lora_common.validate_name(
         (env.get("NEXARM_APP_NAME") or DEFAULT_APP_NAME).strip() or DEFAULT_APP_NAME,
@@ -234,7 +230,9 @@ def download_adapter(
 
 
 if modal.is_local():
-    _cfg = load_deploy_config(os.environ, env_path=HERE / ".env")
+    from nexarm_train.recipes import ENV_FILE
+
+    _cfg = load_deploy_config(os.environ, env_path=ENV_FILE)
     _app_name = str(_cfg["app_name"])
     _gpu = str(_cfg["gpu"])
     _scaledown_s = int(_cfg["scaledown_s"])
@@ -279,7 +277,8 @@ image = (
         "rm -rf /root/.cache/uv"
         "'"
     )
-    .add_local_file(HERE / "server.py", remote_path=f"{WORKSPACE}/server.py")
+    # The current server and contract sources from the local workspace, importable in the container.
+    .add_local_python_source("nexarm_contract", "nexarm_server")
 )
 _secrets = [modal.Secret.from_dict(_secret_dict)]
 
@@ -321,11 +320,9 @@ class Flux3Server:
             adapter_dir = None
             label = "modal/base"
 
-        if WORKSPACE not in sys.path:
-            sys.path.insert(0, WORKSPACE)
-        import server
+        from nexarm_server.models import Flux3Model
 
-        self.model = server.Flux3Model(
+        self.model = Flux3Model(
             adapter=adapter_dir,
             text_encoder_on_cpu=parse_bool(os.environ.get("NEXARM_TEXT_ENCODER_ON_CPU")),
             policy_dir=vol_models / "flux-3-action-so101",
@@ -336,8 +333,6 @@ class Flux3Server:
 
     @modal.asgi_app()
     def web(self):
-        if WORKSPACE not in sys.path:
-            sys.path.insert(0, WORKSPACE)
-        import server
+        from nexarm_server.app import create_app
 
-        return server.create_app(lambda: self.model, eager=True, api_token=self._api_token)
+        return create_app(lambda: self.model, eager=True, api_token=self._api_token)

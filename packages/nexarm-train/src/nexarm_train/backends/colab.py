@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run FLUX 3 Action LoRA training on Google Colab via `google-colab-cli`.
 
 Designed for WSL Ubuntu / Linux / macOS (where `colab` is installed). Pure Python 3.12 stdlib;
@@ -6,18 +5,18 @@ datasets are pulled from the Hugging Face Hub, training runs detached (`setsid n
 with every new checkpoint synced to a private Hugging Face model repo (`--output-repo`), and a
 bounded attach loop streams logs and reconnects cleanly across VPN/connection drops.
 
-    python3 cloud/colab.py train --dataset-repo Mario12355/nexarm_chess_v2_so101 \
+    nexarm-colab train --dataset-repo Mario12355/nexarm_chess_v2_so101 \
         --run chess --steps 5000 --stop-after
-    python3 cloud/colab.py attach --run chess --stop-after
-    python3 cloud/colab.py curves --run chess
-    python3 cloud/colab.py status
-    python3 cloud/colab.py stop
+    nexarm-colab attach --run chess --stop-after
+    nexarm-colab curves --run chess
+    nexarm-colab status
+    nexarm-colab stop
 
 Download a finished adapter locally:
 
     hf download <output-repo> --local-dir outputs/lora/<run>
 
-`HF_TOKEN` comes from `cloud/.env` or the environment and is never placed in CLI args or cell text.
+`HF_TOKEN` comes from the repository-root `.env` or the environment and is never placed in CLI args or cell text.
 """
 
 import argparse
@@ -32,9 +31,8 @@ import time
 from collections import deque
 from pathlib import Path
 
-import lora_common
+from .. import recipes as lora_common
 
-HERE = Path(__file__).resolve().parent
 WORKSPACE = "/content"
 DEFAULT_SESSION = "nexarm-f3a"
 DEFAULT_GPUS = "A100,G4"
@@ -192,7 +190,7 @@ def stop_with_retry(
 
         print(
             f"WARNING: Failed to stop Colab session '{session.session}' ({output}).\n"
-            f"Run manually: python3 cloud/colab.py stop --session {session.session}",
+            f"Run manually: nexarm-colab stop --session {session.session}",
             flush=True,
         )
         return False
@@ -371,7 +369,7 @@ class ColabSession:
                         f"refusing to launch '{run}' on session '{self.session}': "
                         f"another job '{other_run}' ({other_pid}) is already running "
                         f"under {WORKSPACE}/job/. "
-                        f"Attach to it (`python3 cloud/colab.py attach --session {self.session} "
+                        f"Attach to it (`nexarm-colab attach --session {self.session} "
                         f"--run {other_run}`) or stop it before starting a new run."
                     )
             launched_marker = f"NEXARM_LAUNCHED {run}" in output or f"NEXARM_ALREADY_RUNNING {run}" in output
@@ -456,7 +454,7 @@ class ColabSession:
             print(
                 f"\nDetached from attach stream. Training continues on session '{self.session}'.\n"
                 "WARNING: The Jupyter kernel is now idle and Colab may reclaim the VM; reattach soon:\n"
-                f"  python3 cloud/colab.py attach --session {self.session} --run {run}",
+                f"  nexarm-colab attach --session {self.session} --run {run}",
                 flush=True,
             )
             return ("detached", None, lines_seen)
@@ -545,8 +543,8 @@ class ColabSession:
         sleep_fn=None,
         monotonic_fn=None,
     ) -> tuple[str, int | None]:
-        token = lora_common.hf_token(HERE / ".env")
-        setup_bytes = (HERE / "setup_remote.sh").read_bytes().replace(b"\r\n", b"\n")
+        token = lora_common.hf_token()
+        setup_bytes = lora_common.SETUP_SCRIPT.read_bytes().replace(b"\r\n", b"\n")
         self.ensure_session(gpus)
         runner_bytes = lora_common.job_script(
             dataset_repo=dataset_repo,
@@ -710,7 +708,7 @@ def main():
         if outcome == "session_gone":
             ds_hint = args.dataset_repo or "<DATASET_REPO>"
             resume_cmd = (
-                f"python3 cloud/colab.py train --session {args.session} "
+                f"nexarm-colab train --session {args.session} "
                 f"--dataset-repo {ds_hint} --run {args.run} --resume"
             )
             if args.steps is not None:

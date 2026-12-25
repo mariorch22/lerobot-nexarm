@@ -1,29 +1,25 @@
-# /// script
-# requires-python = ">=3.12"
-# dependencies = ["vastai>=1.11,<2", "python-dotenv>=1,<2"]
-# ///
 """Rent the cheapest RTX 5090 on vast.ai and serve FLUX 3 Action on it.
 
-    uv run cloud/deploy.py up        rent (or reuse) the instance, install, load the model, open the tunnel
-    uv run cloud/deploy.py status    show our instance and whether the API answers
-    uv run cloud/deploy.py down      stop the instance (add --destroy to delete it and its disk)
+    uv run nexarm-vast up        rent (or reuse) the instance, install, load the model, open the tunnel
+    uv run nexarm-vast status    show our instance and whether the API answers
+    uv run nexarm-vast down      stop the instance (add --destroy to delete it and its disk)
 
 LoRA training on the same instance (see docs/LORA.md):
 
-    uv run cloud/deploy.py train --dataset outputs/datasets/NAME         local dataset
-    uv run cloud/deploy.py train --dataset-repo Mario12355/nexarm_chess_v1  Hugging Face dataset
+    uv run nexarm-vast train --dataset outputs/datasets/NAME         local dataset
+    uv run nexarm-vast train --dataset-repo Mario12355/nexarm_chess_v1  Hugging Face dataset
                                  (--steps 40 for a short trial run)
-    uv run cloud/deploy.py logs      GPU memory and the live training log
-    uv run cloud/deploy.py curves    training and held-out errors as a table, log saved locally
-    uv run cloud/deploy.py fetch     download the trained adapter; do this before `down --destroy`
-    uv run cloud/deploy.py up --adapter outputs/lora/nexarm_lora/pretrained_model   serve with local adapter
-    uv run cloud/deploy.py up --adapter-run nexarm_lora    the same for a run still on the instance
-    uv run cloud/deploy.py up --adapter-remote /workspace/adapters/pretrained_model   existing remote adapter
-    uv run cloud/deploy.py up --adapter-repo owner/repo [--adapter-subdir pretrained_model]   HF Hub adapter
+    uv run nexarm-vast logs      GPU memory and the live training log
+    uv run nexarm-vast curves    training and held-out errors as a table, log saved locally
+    uv run nexarm-vast fetch     download the trained adapter; do this before `down --destroy`
+    uv run nexarm-vast up --adapter outputs/lora/nexarm_lora/pretrained_model   serve with local adapter
+    uv run nexarm-vast up --adapter-run nexarm_lora    the same for a run still on the instance
+    uv run nexarm-vast up --adapter-remote /workspace/adapters/pretrained_model   existing remote adapter
+    uv run nexarm-vast up --adapter-repo owner/repo [--adapter-subdir pretrained_model]   HF Hub adapter
 
 `up` costs money. It ends by holding an SSH tunnel open: the API is then at
 http://127.0.0.1:8000 until Ctrl+C. Ctrl+C only closes the tunnel, `down` stops the billing.
-Keys come from cloud/.env (VASTAI_API_KEY, HF_TOKEN); see .env.example.
+Keys come from .env in the repository root (VASTAI_API_KEY, HF_TOKEN); see .env.example.
 """
 
 import argparse
@@ -33,7 +29,6 @@ import os
 import re
 import shlex
 import subprocess
-import sys
 import tarfile
 import tempfile
 import time
@@ -41,19 +36,22 @@ import urllib.request
 from pathlib import Path
 from typing import BinaryIO
 
-HERE = Path(__file__).resolve().parent
-if __package__:
-    from . import lora_common
-else:
-    if str(HERE) not in sys.path:
-        sys.path.insert(0, str(HERE))
-    import lora_common  # noqa: E402
+from .. import recipes as lora_common
+
+# The server ships as the source of these two packages; it runs with PYTHONPATH=/workspace/pkgs.
+SERVER_PACKAGES = ("nexarm_contract", "nexarm_server")
+REMOTE_PKGS = "/workspace/pkgs"
+
+
+def _skip_pycache(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+    return None if "__pycache__" in Path(info.name).parts else info
+
 
 LABEL = "nexarm-f3a"  # how we recognise our own instance in the vast.ai account
 IMAGE = "nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04"
 DISK_GB = 120  # environment and weights need about 40 GB; the disk cannot be grown later
-KNOWN_HOSTS = HERE / ".known_hosts"
-BLOCKLIST_PATH = HERE / ".bad_vast_hosts.json"
+KNOWN_HOSTS = lora_common.STATE_DIR / "known_hosts"
+BLOCKLIST_PATH = lora_common.STATE_DIR / "bad_vast_hosts.json"
 PREFLIGHT_HOSTS = ["github.com", "huggingface.co", "pypi.org", "astral.sh"]
 MAX_PREFLIGHT_ATTEMPTS = 3
 
@@ -140,15 +138,15 @@ class Deployment:
     disk_gb = DISK_GB
     offer_query = OFFER_QUERY
     known_hosts = KNOWN_HOSTS
-    script = "cloud/deploy.py"
+    script = "nexarm-vast"
 
     def __init__(self):
         from dotenv import load_dotenv
         from vastai import VastAI
 
-        load_dotenv(HERE / ".env")
+        load_dotenv(lora_common.ENV_FILE)
         if not os.environ.get("VASTAI_API_KEY"):
-            fail("VASTAI_API_KEY is missing; put it into cloud/.env")
+            fail(f"VASTAI_API_KEY is missing; put it into {lora_common.ENV_FILE}")
         self.vast = VastAI(api_key=os.environ["VASTAI_API_KEY"], raw=True, quiet=True)
         self.key = Path(os.environ.get("SSH_KEY_PATH") or Path.home() / ".ssh" / "id_ed25519")
         self.host = self.port = None
@@ -320,7 +318,7 @@ class Deployment:
 
     def upload(self, name: str, content: bytes | None = None):
         if content is None:
-            content = (HERE / name).read_bytes().replace(b"\r\n", b"\n")
+            content = (lora_common.HERE / name).read_bytes().replace(b"\r\n", b"\n")
         with tempfile.TemporaryFile() as source:
             source.write(content)
             remote_file, verify = self.stage_upload(source, "/workspace")
@@ -331,7 +329,7 @@ class Deployment:
         """Resume a byte-identical archive and install it only after verifying the upload."""
         with tempfile.TemporaryFile() as archive:
             with tarfile.open(fileobj=archive, mode="w") as tar:
-                tar.add(local, arcname=local.name)
+                tar.add(local, arcname=local.name, filter=_skip_pycache)
             remote_archive, verify = self.stage_upload(archive, remote_parent, suffix=".tar")
 
         temp_pattern = shlex.quote(f"{remote_parent}/.nexarm-unpack-XXXXXXXX")
@@ -346,6 +344,17 @@ class Deployment:
             f'mv -T -- "$staging"/{shlex.quote(local.name)} {destination}; '
             f"rm -f -- {remote_archive}"
         )
+
+    def upload_server(self):
+        """Ship the current nexarm_contract and nexarm_server sources to /workspace/pkgs."""
+        import importlib.util
+
+        self.ssh(f"mkdir -p {REMOTE_PKGS}")
+        for package in SERVER_PACKAGES:
+            spec = importlib.util.find_spec(package)
+            if spec is None or spec.origin is None:
+                fail(f"{package} is not installed locally; run `uv sync` in the repository root")
+            self.upload_dir(Path(spec.origin).parent, REMOTE_PKGS)
 
     def stage_upload(self, source: BinaryIO, remote_parent: str, suffix: str = ".part") -> tuple[str, str]:
         size = source.tell()
@@ -491,8 +500,8 @@ class Deployment:
         """Install LeRobot and the model as in BFL's guide; `environment` goes in front of the script."""
         hf_token = os.environ.get("HF_TOKEN") or os.environ.get("HF_ACCESS_TOKEN")
         if not hf_token:
-            fail("HF_TOKEN is missing; put it into cloud/.env")
-        self.upload("server.py")
+            fail(f"HF_TOKEN is missing; put it into {lora_common.ENV_FILE}")
+        self.upload_server()
         self.upload("setup_remote.sh")
         # The token is piped through stdin so it never shows up in a command line.
         self.ssh(
@@ -502,7 +511,7 @@ class Deployment:
 
     def ensure_setup(self, *, redeploy: bool = False) -> bool:
         """Ensure LeRobot and base models are installed. Returns True if skipped via marker."""
-        marker = lora_common.setup_marker_path("/workspace", HERE / "setup_remote.sh")
+        marker = lora_common.setup_marker_path("/workspace")
         if not redeploy and self.remote_file_exists(marker):
             print(f"Setup marker found ({marker}); skipping setup.")
             return True
@@ -515,13 +524,13 @@ class Deployment:
         *,
         check_server_file: bool = True,
     ) -> None:
-        """Start (or restart) server.py in tmux session 'f3a'."""
-        if check_server_file and not self.remote_file_exists("/workspace/server.py"):
-            self.upload("server.py")
+        """Start (or restart) nexarm_server in tmux session 'f3a'."""
+        if check_server_file and not self.remote_file_exists(f"{REMOTE_PKGS}/nexarm_server/__init__.py"):
+            self.upload_server()
         server_args = f" --adapter {shlex.quote(remote_adapter)}" if remote_adapter else ""
         inner = (
-            "env -u HF_TOKEN HF_HUB_OFFLINE=1 "
-            f'"/workspace/lerobot/.venv/bin/python" "/workspace/server.py"{server_args} '
+            f"env -u HF_TOKEN HF_HUB_OFFLINE=1 PYTHONPATH={REMOTE_PKGS} NEXARM_WORKSPACE=/workspace "
+            f'"/workspace/lerobot/.venv/bin/python" -m nexarm_server{server_args} '
             '> "/workspace/server.log" 2>&1'
         )
         suffix = f" with adapter {remote_adapter}" if remote_adapter else ""
@@ -536,7 +545,7 @@ class Deployment:
         subdir: str | None = "pretrained_model",
     ) -> str:
         """Download a Hugging Face adapter on the instance (HF_TOKEN piped via stdin only)."""
-        token = lora_common.hf_token(HERE / ".env")
+        token = lora_common.hf_token()
         download_sh = lora_common.adapter_download_script(repo_id, subdir, "/workspace").encode()
         self.upload("download_adapter.sh", download_sh)
         self.ssh(
@@ -546,7 +555,7 @@ class Deployment:
         return lora_common.adapter_remote_dir(repo_id, subdir, "/workspace")
 
     def reuse_training_setup(self):
-        check = lora_common.setup_check_command("/workspace", HERE / "setup_remote.sh")
+        check = lora_common.setup_check_command("/workspace")
         if self.ssh(check, check=False, quiet=True) != 0:
             fail("existing LeRobot setup or model files are missing. Run train without --reuse-setup.")
         self.ssh("tmux kill-session -t f3a 2>/dev/null || true")
@@ -583,7 +592,7 @@ class Deployment:
         if adapter_repo is not None:
             adapter_repo = lora_common.validate_repo_id(adapter_repo)
             adapter_subdir = lora_common.validate_adapter_subdir(adapter_subdir)
-            lora_common.hf_token(HERE / ".env")
+            lora_common.hf_token()
 
         # --adapter-remote and --adapter-run point at files already on an existing instance;
         # never rent a brand new empty instance for them.
@@ -671,7 +680,7 @@ class Deployment:
                 time.sleep(5)
             print(f"\nREADY on {health['model']} ({describe(instance)})")
             print(f"API: http://127.0.0.1:{local_port}  (docs: /docs, health: /health)")
-            print("Ctrl+C closes the tunnel only. Stop the billing with: uv run cloud/deploy.py down")
+            print("Ctrl+C closes the tunnel only. Stop the billing with: uv run nexarm-vast down")
             tunnel.wait()
             print("SSH tunnel ended. The instance is STILL RUNNING; rerun `up` or stop it with `down`.")
         except KeyboardInterrupt:
@@ -680,7 +689,7 @@ class Deployment:
             tunnel.terminate()
 
     def download_hf_dataset(self, repo_id: str):
-        token = lora_common.hf_token(HERE / ".env")
+        token = lora_common.hf_token()
         download_sh = lora_common.dataset_download_script(repo_id, "/workspace").encode()
         self.upload("download_dataset.sh", download_sh)
         self.ssh(
@@ -741,7 +750,7 @@ class Deployment:
             )
             raise
         print(f"\nTraining '{run}' started on {describe(instance)}.")
-        print("It keeps running without this terminal. Watch it with: uv run cloud/deploy.py logs")
+        print("It keeps running without this terminal. Watch it with: uv run nexarm-vast logs")
         print("When it is done: `deploy.py fetch`, then `deploy.py down`. The instance is billed until then.")
 
     def logs(self):
@@ -762,9 +771,7 @@ class Deployment:
             fail(f"run '{run}' has no checkpoint '{checkpoint(step)}' (saved ones are listed above)")
         self.ssh(f"du -shL {last}/pretrained_model*")
         self.download(last, "pretrained_model*", out)
-        print(
-            f"Saved to {out}. Serve it with: uv run cloud/deploy.py up --adapter {out / 'pretrained_model'}"
-        )
+        print(f"Saved to {out}. Serve it with: uv run nexarm-vast up --adapter {out / 'pretrained_model'}")
 
     def curves(self, out: Path):
         """Save the training log locally and print how the errors developed."""
@@ -806,7 +813,9 @@ def main():
     parser.add_argument("command", choices=["up", "status", "down", "train", "logs", "curves", "fetch"])
     parser.add_argument("--max-price", type=float, default=1.0, help="rental limit in $/h (default 1.0)")
     parser.add_argument("--port", type=int, default=8000, help="local tunnel port (default 8000)")
-    parser.add_argument("--redeploy", action="store_true", help="re-upload server.py and rerun the setup")
+    parser.add_argument(
+        "--redeploy", action="store_true", help="re-upload the server package and rerun the setup"
+    )
     parser.add_argument("--destroy", action="store_true", help="with down: delete the instance and its disk")
     parser.add_argument("--adapter", type=Path, help="with up: local adapter directory to serve")
     parser.add_argument("--adapter-run", help="with up: serve the adapter of this run on the instance")

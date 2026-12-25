@@ -1,7 +1,7 @@
 """Shared LoRA training, dataset download, log parsing and env helpers for vast.ai and Colab.
 
-Pure Python standard library so both `cloud/deploy.py` (vast.ai) and `cloud/colab.py` (Colab CLI)
-share the exact same FLUX 3 Action recipe, validation and log formatting.
+Pure Python standard library so the vast.ai, Colab and Modal backends share the exact same
+FLUX 3 Action recipe, validation and log formatting.
 """
 
 import os
@@ -11,6 +11,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+SETUP_SCRIPT = HERE / "setup_remote.sh"
+# Local secrets and backend state, relative to the repository root where the CLIs are run.
+ENV_FILE = Path(os.environ.get("NEXARM_ENV_FILE", ".env"))
+STATE_DIR = Path(os.environ.get("NEXARM_STATE_DIR", ".nexarm"))
 SAFE_NAME_RE = re.compile(r"[\w.-]+")
 SAFE_REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")
 SAFE_POSIX_RE = re.compile(r"/[\w./-]+")
@@ -109,15 +113,15 @@ def load_env_file(path: Path) -> None:
 
 
 def hf_token(env_path: Path | None = None) -> str:
-    load_env_file(env_path or HERE / ".env")
+    load_env_file(env_path or ENV_FILE)
     token = (os.environ.get("HF_TOKEN") or os.environ.get("HF_ACCESS_TOKEN") or "").strip()
     if not token:
-        fail("HF_TOKEN is missing; put it into cloud/.env or export HF_TOKEN")
+        fail(f"HF_TOKEN is missing; put it into {ENV_FILE} or export HF_TOKEN")
     return token
 
 
 def lerobot_pin(setup_script: Path | None = None) -> str:
-    path = setup_script or HERE / "setup_remote.sh"
+    path = setup_script or SETUP_SCRIPT
     text = path.read_text(encoding="utf-8")
     match = re.search(r"^LEROBOT_COMMIT=([0-9a-f]{40})\b", text, re.MULTILINE)
     if match is None:
@@ -128,7 +132,7 @@ def lerobot_pin(setup_script: Path | None = None) -> str:
 def setup_marker_path(workspace: str = "/workspace", setup_script: Path | None = None) -> str:
     """Return the exact setup-done marker path checked by setup_remote.sh."""
     ws = validate_workspace(workspace)
-    path = setup_script or HERE / "setup_remote.sh"
+    path = setup_script or SETUP_SCRIPT
     text = path.read_text(encoding="utf-8")
     values: dict[str, str] = {}
     for key in ("LEROBOT_COMMIT", "POLICY_REVISION", "ENCODER_REVISION"):
