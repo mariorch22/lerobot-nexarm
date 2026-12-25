@@ -21,6 +21,43 @@ def jump(state: list[float], command: list[float], arm_limit: float, gripper_lim
     return None
 
 
+def check_plan(
+    state: list[float],
+    commands: list[list[float]],
+    arm_jump: float,
+    gripper_jump: float,
+    step_arm_jump: float = 10.0,
+    step_gripper_jump: float = 25.0,
+    chunk_arm_span: float = 45.0,
+    chunk_gripper_span: float = 60.0,
+) -> str | None:
+    """Validate the full 32-command chunk before sending any action to the arm.
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py).
+    """
+    if not commands:
+        return "server returned empty commands"
+    problem = jump(state, commands[0], arm_jump, gripper_jump)
+    if problem:
+        return problem
+    if step_arm_jump > 0 or step_gripper_jump > 0:
+        for idx, (prev, nxt) in enumerate(zip(commands, commands[1:], strict=False)):
+            for name, a, b in zip(JOINT_NAMES, prev, nxt, strict=True):
+                limit = step_gripper_jump if name == "gripper" else step_arm_jump
+                if limit > 0 and abs(b - a) > limit:
+                    return f"step {idx} -> {idx + 1} {name}: {a:.1f} -> {b:.1f} (step limit {limit:g})"
+    if chunk_arm_span > 0 or chunk_gripper_span > 0:
+        for idx, cmd in enumerate(commands):
+            for name, measured, target in zip(JOINT_NAMES, state, cmd, strict=True):
+                limit = chunk_gripper_span if name == "gripper" else chunk_arm_span
+                if limit > 0 and abs(target - measured) > limit:
+                    return (
+                        f"step {idx} {name}: measured {measured:.1f}, target {target:.1f} "
+                        f"(chunk span limit {limit:g})"
+                    )
+    return None
+
+
 def plan_commands(answer: dict, expected_steps: int = PLAN_STEPS) -> list[list[float]]:
     commands = answer.get("commands") if isinstance(answer, dict) else None
     if not isinstance(commands, list) or len(commands) != expected_steps:

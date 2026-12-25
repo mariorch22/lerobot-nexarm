@@ -6,7 +6,7 @@
 
 Without --execute nothing is sent to the arm: plans are only requested, checked and logged.
 --fake-robot needs no arm and no cameras; it tests the server and the tunnel end to end.
---sim SCENE.xml drives a simulated NexArm in MuJoCo instead (see nexarm_client/sim.py, extra [sim]).
+--sim SCENE.xml drives a simulated NexArm in MuJoCo instead (nexarm_sim.robot, extra [sim]).
 
 Loop: observe -> ask the server for 32 commands -> check the plan -> send it at 30 Hz
 while recording every tick -> repeat with the last 8 ticks as history. While the server is
@@ -299,7 +299,7 @@ def main():
         )
 
     if args.sim:
-        from .sim import MujocoRobot  # needs the [sim] extra (mujoco)
+        from nexarm_sim.robot import MujocoRobot  # needs the [sim] extra (nexarm-sim)
 
         robot = MujocoRobot(args.sim, args.video)
     else:

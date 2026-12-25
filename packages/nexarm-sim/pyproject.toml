@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77,<85"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexarm-sim"
+version = "0.1.0"
+description = "Calibrated MuJoCo twin of the NexArm: robot, cameras, lighting, chess scene, recording and sim-vs-real validation"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "nexarm-contract",
+    "lerobot_robot_nexarm",
+    "mujoco>=3.3",
+    "numpy",
+    "pillow",
+    "matplotlib>=3.8",
+    "opencv-python-headless",
+    "pandas",
+    "pyarrow",
+    "av",
+    "draccus",
+]
+
+[project.scripts]
+nexarm-sim-record = "nexarm_sim.record:main"
+nexarm-sim-metrics = "nexarm_sim.metrics:main"
+nexarm-sim-camera = "nexarm_sim.camera:main"
+nexarm-sim-build-scene = "nexarm_sim.build_scene:main"
+nexarm-check-f3a-dataset = "nexarm_sim.validation.check_f3a_dataset:main"
+
+[tool.uv.sources]
+nexarm-contract = { workspace = true }
+lerobot_robot_nexarm = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.npz", "*.toml", "*.xml", "*.html"]
+# assets/ has no __init__.py, so list its files explicitly (else wheels would miss them).
+nexarm_sim = ["assets/*.json", "assets/*.toml", "assets/chess/*.xml"]

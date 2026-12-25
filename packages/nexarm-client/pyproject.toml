@@ -15,7 +15,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sim = ["mujoco>=3"]
+# --sim and the MuJoCo studio web app (nexarm-sim-web)
+sim = ["nexarm-sim", "fastapi", "uvicorn", "pydantic"]
 
 [project.scripts]
 nexarm-client = "nexarm_client.cli:main"
@@ -26,8 +27,10 @@ nexarm-teleop-raw = "nexarm_client.teleoperate_raw:main"
 nexarm-diagnose = "nexarm_client.diagnose:main"
 nexarm-align-camera = "nexarm_client.align_camera:main"
 nexarm-lab13-rollout = "nexarm_client.lab13_rollout:main"
+nexarm-sim-web = "nexarm_client.sim_web:main"
 
 [tool.uv.sources]
+nexarm-sim = { workspace = true }
 nexarm-contract = { workspace = true }
 lerobot_robot_nexarm = { workspace = true }
 

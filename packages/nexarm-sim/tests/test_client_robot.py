@@ -1,24 +1,26 @@
-"""Simulated follower for the policy client. Needs mujoco and the external arm model, else skipped."""
+"""Simulated follower as nexarm-client uses it (``--sim``). Needs the external arm model, else skipped.
 
-from pathlib import Path
+Moved from packages/nexarm-client/tests/test_sim.py when nexarm_client/sim.py was replaced by
+nexarm_sim.robot.
+"""
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[3]
-SCENE = ROOT / "third_party" / "khanhthanhdev-lerobot-nexarm" / "sim" / "description" / "mjcf" / "scene.xml"
+from nexarm_sim import paths
 
-pytest.importorskip("mujoco", reason="install the [sim] extra: uv sync --extra sim")
+pytest.importorskip("mujoco", reason="needs mujoco")
+SCENE = paths.arm_scene()
 if not SCENE.is_file():
     pytest.skip(
-        "arm model not cloned into third_party/ (see packages/nexarm-train/README.md)",
+        "arm model not cloned into third_party/ or $NEXARM_ARM_MODEL (see packages/nexarm-sim/README.md)",
         allow_module_level=True,
     )
 
-from nexarm_client import sim  # noqa: E402
+from nexarm_sim import robot as sim  # noqa: E402
 
 
 def test_simulated_arm_follows_commands_and_clips_them():
-    robot = sim.MujocoRobot(SCENE)
+    robot = sim.MujocoRobot(SCENE)  # the call nexarm_client.cli makes for --sim SCENE
     robot.connect()
     try:
         observation = robot.get_observation()
@@ -35,8 +37,8 @@ def test_simulated_arm_follows_commands_and_clips_them():
         assert [reached[key] for key in sim.KEYS] == pytest.approx(target, abs=3.0)
 
         sent = robot.send_action(dict(zip(sim.KEYS, [999.0, 0, 0, 0, 0, 150.0], strict=True)))
-        assert sent["shoulder_pan.pos"] == pytest.approx(135.0) and sent["gripper.pos"] == pytest.approx(
-            100.0
-        )
+        # Clipped at the model's 135 degree pan limit, reported in our frame (calibrated OFFSET added).
+        assert sent["shoulder_pan.pos"] == pytest.approx(135.0 + sim.OFFSET[0])
+        assert sent["gripper.pos"] == pytest.approx(100.0)
     finally:
         robot.disconnect()
