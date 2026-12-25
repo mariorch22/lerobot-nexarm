@@ -8,7 +8,7 @@ __pycache__/
 build/
 dist/
 outputs/
-calibration/
+/calibration/
 reference/flux3-so101/
 reference/vendor-firmware/
 # Local secrets and backend state (vast.ai known_hosts, machine blocklist).
