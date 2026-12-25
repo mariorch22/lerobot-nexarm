@@ -3,8 +3,9 @@
 Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/server.py, warmup_request, create_app).
 
 /health keeps every key of nexarm_server and adds the old server's ``warmup_s``, ``qk_live`` and
-``joint_map`` (None: commands and states are in the robot frame). /qk/live serves the live page of the
-three-stage pipeline, /qk/live/state its snapshots.
+``joint_map`` (None: commands and states are in the robot frame), plus ``client_history`` (2 for the
+RL / Queens Kiss models, read by ``nexarm_client.negotiation.resolve_policy_settings``).
+/qk/live serves the live page of the three-stage pipeline, /qk/live/state its snapshots.
 """
 
 from __future__ import annotations
@@ -68,6 +69,10 @@ def create_app(
         return {
             "warmup_s": warmup_s,
             "qk_live": "/qk/live" if isinstance(model, QKPipelineModel) else None,
+            # Frames nexarm_client should send per plan (it uses max(n_obs_steps, client_history)).
+            # The stateful RL / Queens Kiss models report n_obs_steps = 1 for the warmup but restart
+            # their episode on every single-frame request, so they ask for two. None: no hint.
+            "client_history": getattr(model, "client_history", None) if model else None,
             # None: commands and states are in the robot frame; otherwise the mapping in use.
             # Known before the model has loaded, so a client asking early gets the right frame.
             "joint_map": joint_frame

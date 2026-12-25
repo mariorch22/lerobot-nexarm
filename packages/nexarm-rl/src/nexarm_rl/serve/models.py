@@ -49,6 +49,9 @@ class RLStateModel:
 
     n_obs_steps = 1  # the warmup plans then start an episode, like the client's first plan
     n_action_steps = 3
+    # /health "client_history": nexarm_client sends at least this many frames, so only its first plan
+    # (one frame) starts an episode; the old client's --history 2 did the same. Keep n_obs_steps at 1.
+    client_history = 2
 
     def __init__(self, policy_path: Path):
         from nexarm_rl.pawn.runtime import (
@@ -85,6 +88,7 @@ class QKVisionModel:
 
     n_obs_steps = 1
     n_action_steps = 3
+    client_history = 2  # see RLStateModel
 
     def __init__(self, policy_path: Path, push_steps=None):
         from nexarm_rl.qk.runtime import QKVisionPolicyRunner  # torch, cv2 and rl code only for this model
@@ -122,6 +126,7 @@ class QKPipelineModel:
 
     n_obs_steps = 1
     n_action_steps = 3
+    client_history = 2  # see RLStateModel
 
     def __init__(
         self,

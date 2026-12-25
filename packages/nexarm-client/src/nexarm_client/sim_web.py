@@ -18,7 +18,6 @@ Usage (from the repo root):
 from __future__ import annotations
 
 import argparse
-import base64
 import collections
 import json
 import queue
@@ -41,25 +40,10 @@ from nexarm_contract.wire import HISTORY
 from nexarm_sim import paths
 
 from .guards import check_plan
+from .payload import encode_image_cv2
 from .transport import http_predict
 
 KEYS = list(JOINT_KEYS)  # arm joints in degrees, gripper 0..100
-
-
-def encode_image(rgb: np.ndarray, quality: int = 90, size: tuple[int, int] | None = (256, 256)) -> str:
-    """Squash to `size` (default 256x256, what the model uses anyway; None = native) and encode as base64 JPEG.
-
-    Kept from the old cloud/client.py: it resizes with cv2.INTER_AREA, unlike nexarm_client.payload.encode_image.
-    """
-    small = (
-        rgb
-        if size is None or tuple(rgb.shape[1::-1]) == tuple(size)
-        else cv2.resize(rgb, tuple(size), interpolation=cv2.INTER_AREA)
-    )
-    ok, jpeg = cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])  # OpenCV wants BGR
-    if not ok:
-        raise ValueError("JPEG encoding failed")
-    return base64.b64encode(jpeg.tobytes()).decode()
 
 
 SCHACH_SCENE = paths.CHESS_SCENE
@@ -503,8 +487,8 @@ class SimWebController:
 
         self._obs_frames.append(
             {
-                "image_scene": encode_image(scene_rgb, 90),
-                "image_wrist": encode_image(wrist_rgb, 90),
+                "image_scene": encode_image_cv2(scene_rgb, 90),
+                "image_wrist": encode_image_cv2(wrist_rgb, 90),
                 "state": state,
                 "last_command": last_cmd,
             }

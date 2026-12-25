@@ -1,5 +1,8 @@
-"""Settings negotiated from the server's ``/health``: history, plan length, guards, mapping check."""
+"""Settings negotiated from the server's ``/health``: history, plan length, guards, mapping, joint frame."""
 
+import http.client
+import json
+import urllib.request
 from pathlib import Path
 
 from nexarm_contract.mappings import mapping_sha256
@@ -13,13 +16,25 @@ def resolve_policy_settings(
     plan_steps: int | None,
     resize_images: bool | None,
 ) -> tuple[int, int, bool]:
-    """Negotiate ``(history, plan_steps, resize_images)`` from ``/health`` unless explicitly set."""
+    """Negotiate ``(history, plan_steps, resize_images)`` from ``/health`` unless explicitly set.
+
+    History: an explicit ``history`` wins. Otherwise it is ``/health["n_obs_steps"]`` (fallback
+    ``HISTORY``), raised to ``/health["client_history"]`` when the server sends that int. Stateful
+    policies (``nexarm_rl.serve`` RL / Queens Kiss models) report ``n_obs_steps = 1`` so that their
+    warmup plan starts an episode, but they start a new episode on every single-frame request; with
+    ``client_history = 2`` every plan after the first one carries two frames, as with the old
+    client's ``--history 2``. Servers without the key negotiate exactly as before.
+    """
     if history is not None:
         eff_history = history
-    elif isinstance(health, dict) and type(health.get("n_obs_steps")) is int and health["n_obs_steps"] >= 1:
-        eff_history = health["n_obs_steps"]
     else:
-        eff_history = HISTORY
+        if isinstance(health, dict) and type(health.get("n_obs_steps")) is int and health["n_obs_steps"] >= 1:
+            eff_history = health["n_obs_steps"]
+        else:
+            eff_history = HISTORY
+        client_history = health.get("client_history") if isinstance(health, dict) else None
+        if type(client_history) is int and client_history >= 1:
+            eff_history = max(eff_history, client_history)
 
     if plan_steps is not None:
         eff_plan_steps = plan_steps
@@ -103,3 +118,52 @@ def verify_mapping_compatibility(
                 f"client sha256={actual} != server sha256={expected}"
             )
     return actual
+
+
+def server_health(url: str, timeout: float = 5.0) -> dict | None:
+    """The server's /health answer (status, model, joint frame), or None if it does not answer.
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py).
+    """
+    try:
+        with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
+            answer = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def describe_server(health: dict | None) -> str:
+    """One line with the server status, model and joint frame (``/health["joint_map"]``).
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py).
+    """
+    if health is None:
+        return "Server: no answer on /health yet"
+    if "joint_map" not in health:
+        frame = "unknown (this server.py predates joint-frame support and never converts)"
+    else:
+        frame = health["joint_map"] or "robot frame (no conversion)"
+    return f"Server: {health.get('status')} on {health.get('model')}; joint frame: {frame}"
+
+
+def frame_mismatch(limits_path: Path, health: dict | None) -> str | None:
+    """Joint limits made from an SO-101-converted dataset need a server that converts; else a reason.
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py).
+
+    Returns None when there is no ``/health`` answer, the limits file does not exist, or the frames
+    agree. With ``--execute`` the old client refused to run when this returned a reason.
+    """
+    limits_path = Path(limits_path)
+    if health is None or not limits_path.is_file():
+        return None
+    converted = json.loads(limits_path.read_text(encoding="utf-8")).get("converted_from")
+    if converted and not health.get("joint_map"):
+        return (
+            f"{limits_path} comes from an SO-101-converted dataset, but the server does not convert "
+            "the joint frame, so the model would see shoulder_lift, elbow_flex and gripper mirrored. "
+            "Serve the adapter trained on that dataset (galaxy.py up shows 'Joint frame: "
+            "so101_mapping.json ...'), or use joint limits made from the dataset of the adapter you serve."
+        )
+    return None

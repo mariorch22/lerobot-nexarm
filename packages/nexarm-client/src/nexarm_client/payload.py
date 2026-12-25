@@ -34,6 +34,27 @@ def encode_image(rgb: np.ndarray, quality: int = 90, *, resize: bool = True) -> 
     return base64.b64encode(jpeg.tobytes()).decode()
 
 
+def encode_image_cv2(rgb: np.ndarray, quality: int = 90, size: tuple[int, int] | None = (256, 256)) -> str:
+    """Squash to `size` (default 256x256, what the model uses anyway; None = native), encode as base64 JPEG.
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py, encode_image).
+
+    This is the old client's image path: ``size`` is ``(width, height)`` as OpenCV expects, the resize
+    uses ``cv2.INTER_AREA`` and an image already at ``size`` is encoded as is. It is not bit-identical to
+    :func:`encode_image` (``resize_for_flux3``, antialiased bilinear torch interpolation); use it for
+    policies trained on images that went through the old client (the RL / Queens Kiss vision policies).
+    """
+    small = (
+        rgb
+        if size is None or tuple(rgb.shape[1::-1]) == tuple(size)
+        else cv2.resize(rgb, tuple(size), interpolation=cv2.INTER_AREA)
+    )
+    ok, jpeg = cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])  # OpenCV wants BGR
+    if not ok:
+        raise ValueError("JPEG encoding failed")
+    return base64.b64encode(jpeg.tobytes()).decode()
+
+
 def encode_request_body(task: str, frames: list[dict]) -> bytes:
     """Serialize a ``/predict`` payload as UTF-8 JSON bytes."""
     return json.dumps({"task": task, "frames": frames}).encode()

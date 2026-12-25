@@ -1,6 +1,8 @@
-"""Plan validation and the per-command jump guards."""
+"""Plan validation, the per-command jump guards and the training-range guard."""
 
+import json
 import math
+from pathlib import Path
 
 from nexarm_contract import JOINT_KEYS, JOINT_NAMES
 from nexarm_contract.wire import PLAN_STEPS
@@ -55,6 +57,62 @@ def check_plan(
                         f"step {idx} {name}: measured {measured:.1f}, target {target:.1f} "
                         f"(chunk span limit {limit:g})"
                     )
+    return None
+
+
+def load_joint_limits(path: Path) -> dict[str, tuple[float, float]]:
+    """Joint ranges of the training data as written by cloud/make_joint_limits.py.
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py).
+
+    The file holds ``{"joints": {name: [low, high], ...}, ...}`` (arm joints in degrees, gripper 0..100;
+    optional keys such as ``start_pose`` and ``converted_from`` are ignored here). A missing file raises
+    ``FileNotFoundError``; a file that is not valid JSON, has no ``joints`` mapping or holds a range that
+    is not two finite numbers raises ``ValueError``. Non-finite bounds are refused because a NaN bound
+    would silently disable the range guard for that joint.
+    """
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: not valid JSON ({exc})") from exc
+    joints = data.get("joints") if isinstance(data, dict) else None
+    if not isinstance(joints, dict) or not joints:
+        raise ValueError(f"{path}: expected a non-empty 'joints' mapping {{name: [low, high]}}")
+    limits: dict[str, tuple[float, float]] = {}
+    for name, bounds in joints.items():
+        try:
+            low, high = bounds
+            low, high = float(low), float(high)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{path}: joint {name!r} must be [low, high], got {bounds!r}") from exc
+        if not (math.isfinite(low) and math.isfinite(high)):
+            raise ValueError(f"{path}: joint {name!r} has a non-finite range {bounds!r}")
+        limits[name] = (low, high)
+    return limits
+
+
+def out_of_range(
+    commands: list[list[float]], limits: dict[str, tuple[float, float]], margin: float
+) -> str | None:
+    """Describe the first arm command outside the training range plus margin, if any.
+
+    Ported from marius788/BlackForestLabFluxAction3 (nexarm-f3a/cloud/client.py).
+
+    The jump guards only limit how fast the arm moves; a plan can still creep, a few degrees per
+    plan, into poses the model never saw and where it may hit itself. The gripper is not checked:
+    closing it fully is harmless and the plugin clips it to the calibrated range.
+    """
+    for step, command in enumerate(commands):
+        for name, target in zip(JOINT_NAMES, command, strict=True):
+            if name == "gripper" or name not in limits:
+                continue
+            low, high = limits[name]
+            if target < low - margin or target > high + margin:
+                return (
+                    f"step {step} {name}: target {target:.1f} outside training range "
+                    f"{low:.1f}..{high:.1f} (+-{margin:g})"
+                )
     return None
 
 
